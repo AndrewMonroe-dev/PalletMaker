@@ -6,7 +6,7 @@
      catalog  -> { loadedAt, fileName, cases: [...], images: { key: dataUrl }, skipped }
      displays -> [ display, ... ]  (format documented in layout.js) */
 
-import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS } from './layout.js';
+import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals } from './layout.js';
 
 // ---------- storage ----------
 
@@ -92,6 +92,9 @@ function buildCatalog(backup, fileName) {
       w, d, h,
       // one unit's own size, used for the open units on top when the Bota switch is on
       uw: Number(it.width), ud: Number(it.depth), uh: Number(it.height),
+      // desktop item type money fields, for the Order screen: $ per real case, store margin %
+      cost: Number(it.costPerCase) || 0,
+      margin: Number.isFinite(Number(it.marginPct)) ? Number(it.marginPct) : null,
       front: imgKey('f', sw && sw.image),
       side: imgKey('s', sw && sw.sideImage),
       back: imgKey('b', sw && sw.backImage),
@@ -311,6 +314,7 @@ function renderBuild() {
     : 'Tap + to add cases';
   $('sizeText').style.whiteSpace = 'pre-line';
   $('btnAr').disabled = !lay.boxes.length;
+  $('btnOrder').disabled = !lay.boxes.length;
   renderPos(lay);
 
   const warn = $('warnings');
@@ -503,6 +507,73 @@ function renderPos(lay) {
   $('btnPosFit').disabled = !lay.width || Math.abs(lay.width - pos.width) < 0.05;
 }
 
+// ---------- order ----------
+
+const money = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+
+function openOrder() {
+  const lines = orderLines(current, casesById);
+  const box = $('orderLines');
+  box.replaceChildren();
+  for (const { c, cases } of lines) {
+    const img = photo(c);
+    img.alt = c.name; // no name on screen (Andrew's call), still read out by VoiceOver
+    box.append(el('div', { class: 'order-line' }, img,
+      el('div', { class: 'qty' }, el('b', { text: String(cases) }), el('small', { text: cases === 1 ? 'case' : 'cases' }))));
+  }
+
+  // the boxes show this display's own price, blank means the catalog's, shown as the hint
+  const p = current.price || {};
+  const catVal = (key) => {
+    const vals = [...new Set(lines.map(l => l.c[key]).filter(v => v != null && (key !== 'cost' || v > 0)))];
+    return vals.length === 1 ? String(vals[0]) : vals.length ? 'varies' : '';
+  };
+  $('inCost').value = p.cost != null ? p.cost : '';
+  $('inMargin').value = p.margin != null ? p.margin : '';
+  $('inCost').placeholder = catVal('cost') || 'none';
+  $('inMargin').placeholder = catVal('margin') || 'none';
+  renderOrderTotals();
+  $('order').hidden = false;
+  $('order').scrollTop = 0;
+}
+
+function renderOrderTotals() {
+  const lines = orderLines(current, casesById);
+  const t = orderTotals(lines, current.price);
+  const rows = [
+    ['Total cases', String(t.cases)],
+    ['Store cost', money(t.cost)],
+    ['Retail value', money(t.retail)],
+    ['Store margin', (Math.round(t.margin * 10) / 10) + ' %']
+  ];
+  const box = $('orderTotals');
+  box.replaceChildren();
+  for (const [k, v] of rows) box.append(el('div', { class: 'k', text: k }), el('div', { class: 'v', text: v }));
+  box.append(el('div', { class: 'k big', text: 'Store profit' }), el('div', { class: 'v big', text: money(t.profit) }));
+  if (t.unpriced) {
+    const oldCatalog = lines.some(l => l.c.cost === undefined);
+    box.append(el('div', { class: 'warn', text: oldCatalog
+      ? 'Load your catalog again (Displays, Update catalog) to bring in the desktop prices, or type a cost per case below.'
+      : `${t.unpriced} SKU${t.unpriced === 1 ? ' has' : 's have'} no cost per case, left out of the money. Type one below or set it on the desktop.` }));
+  }
+  const own = current.price && (current.price.cost != null || current.price.margin != null);
+  $('priceNote').textContent = own
+    ? 'This display uses its own price. Blank boxes use the catalog.'
+    : 'Using the catalog prices from the desktop. Type here to change them for this display only.';
+  $('btnPriceReset').hidden = !own;
+}
+
+function priceInput(key, id) {
+  const raw = $(id).value.trim();
+  let v = raw === '' ? null : Number(raw);
+  if (v != null && !(v >= 0)) return; // half-typed or negative, wait for a real number
+  if (key === 'margin' && v != null) v = Math.min(v, 99.99);
+  current.price = Object.assign({ cost: null, margin: null }, current.price, { [key]: v });
+  if (current.price.cost == null && current.price.margin == null) current.price = null;
+  touch();
+  renderOrderTotals();
+}
+
 // ---------- AR ----------
 
 async function handleAr() {
@@ -586,6 +657,15 @@ function bind() {
   });
   $('chkBota').addEventListener('change', (e) => { current.bota = e.target.checked; touch(); renderBuild(); });
   $('btnAr').addEventListener('click', handleAr);
+  $('btnOrder').addEventListener('click', openOrder);
+  $('btnOrderDone').addEventListener('click', () => { $('order').hidden = true; });
+  $('inCost').addEventListener('input', () => priceInput('cost', 'inCost'));
+  $('inMargin').addEventListener('input', () => priceInput('margin', 'inMargin'));
+  $('btnPriceReset').addEventListener('click', () => {
+    current.price = null;
+    touch();
+    openOrder();
+  });
 
   $('btnMinus').addEventListener('click', () => changeCount(-1));
   $('btnPlus').addEventListener('click', () => changeCount(1));

@@ -239,3 +239,26 @@ html:not(.no-splash):not(.logo-ready) .header-logo { visibility: hidden; animati
   padding: 12px 14px; text-align: center;
 }
 .text-btn.danger { color: #ff8a86; }
+
+/* Order screen */
+#btnOrder { min-width: 64px; }
+.order-body { padding: calc(var(--top) + 68px) 16px calc(var(--bottom) + 24px); max-width: 720px; }
+.order-lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.order-line {
+  display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 8px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.order-line .ph { width: 64px; height: 64px; flex: 0 0 64px; object-fit: contain; border-radius: 6px; background: #0e1013; }
+.order-line .qty { flex: 1; text-align: right; line-height: 1.1; }
+.order-line .qty b { display: block; font-size: 1.9rem; }
+.order-line .qty small { color: var(--text-dim); font-size: 0.75rem; }
+.order-totals { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; font-size: 1rem; }
+.order-totals .k { color: var(--text-dim); }
+.order-totals .v { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.order-totals .big { font-size: 1.25rem; color: #5fd38a; }
+.order-totals .warn { grid-column: 1 / -1; color: var(--gold); font-size: 0.88rem; }
+.field { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
+.field input {
+  width: 130px; padding: 10px 12px; border-radius: var(--radius); text-align: right;
+  border: 1px solid var(--border); background: var(--panel-alt); font-size: 1rem;
+}

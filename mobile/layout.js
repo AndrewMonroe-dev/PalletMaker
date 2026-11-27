@@ -3,7 +3,9 @@
 
    Display format, phone only:
      { id, name, bota: true|false, rows: [ [ { caseId, count }, ... ], ... ],
-       pos: null | { dataUrl, aspect, width }, updatedAt }
+       pos: null | { dataUrl, aspect, width },
+       price: null | { cost, margin },  (this display's own cost per case $ and store margin %,
+                                         a null field falls back to the catalog), updatedAt }
    rows[0] is the FRONT row. Each row is a left-to-right line of columns. Each column is one case
    stacked `count` high.
 
@@ -112,4 +114,44 @@ export function countText(lay) {
 
 export function fmtIn(n) {
   return (Math.round(n * 10) / 10).toString();
+}
+
+/* Order screen (Andrew 2026-11-27): displays are always ordered in whole cases. Each stacked case
+   is 1 case. With Bota on, the 3 open units on top of a column are 1 more case (3 units = one
+   Bota case). The same case in several columns adds up to one line. Front row first. */
+export function orderLines(display, casesById) {
+  const bota = !!display.bota;
+  const byId = new Map();
+  for (const row of display.rows) {
+    for (const col of row) {
+      const c = casesById.get(col.caseId);
+      if (!c) continue;
+      const units = bota && c.uw > 0 && c.ud > 0 && c.uh > 0;
+      const line = byId.get(c.id) || { c, cases: 0 };
+      line.cases += col.count + (units ? 1 : 0);
+      byId.set(c.id, line);
+    }
+  }
+  return [...byId.values()];
+}
+
+/* Money for the order. Cost per case and store margin come from the display's own price when set
+   (Andrew's option 2), else from the desktop item type. Retail per case = cost / (1 - margin), the
+   same formula as the desktop (cases.js, itemTypes.js), margin capped at 99.99 % like there.
+   A line with no cost above $0 or no margin is left out of the money and counted in `unpriced`. */
+export function orderTotals(lines, price) {
+  const p = price || {};
+  let cases = 0, cost = 0, retail = 0, unpriced = 0;
+  for (const { c, cases: n } of lines) {
+    cases += n;
+    const each = p.cost != null ? p.cost : c.cost;
+    const marginPct = p.margin != null ? p.margin : c.margin;
+    // typeof check because null >= 0 is true in JavaScript
+    if (!(each > 0) || typeof marginPct !== 'number' || !(marginPct >= 0)) { unpriced++; continue; }
+    const m = Math.min(marginPct, 99.99) / 100;
+    cost += n * each;
+    retail += n * each / (1 - m);
+  }
+  const profit = retail - cost;
+  return { cases, cost, retail, profit, margin: retail > 0 ? profit / retail * 100 : 0, unpriced };
 }

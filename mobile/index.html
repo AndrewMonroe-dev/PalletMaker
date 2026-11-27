@@ -106,6 +106,7 @@
     <span>Bota</span>
   </label>
   <div id="sizeText" class="size-text"></div>
+  <button id="btnOrder">Order</button>
   <button id="btnAr" class="primary">AR</button>
 </footer>
 
@@ -148,6 +149,26 @@
   </div>
   <div class="picker-search"><input id="pickerSearch" type="search" placeholder="Search" autocomplete="off"></div>
   <div id="pickerGrid" class="picker-grid"></div>
+</div>
+
+<!-- Order: cases to order per SKU (picture and count), totals, this display's price -->
+<div id="order" class="picker" hidden>
+  <div class="bar top">
+    <span class="icon-btn-spacer"></span>
+    <h1>Order</h1>
+    <button id="btnOrderDone" class="icon-btn">Done</button>
+  </div>
+  <div class="order-body">
+    <div id="orderLines" class="order-lines"></div>
+    <div id="orderTotals" class="card order-totals"></div>
+    <div class="card">
+      <h2>Price for this display</h2>
+      <p id="priceNote" class="dim"></p>
+      <label class="field"><span>Cost per case ($)</span><input id="inCost" type="number" inputmode="decimal" min="0" step="0.01"></label>
+      <label class="field"><span>Store margin (%)</span><input id="inMargin" type="number" inputmode="decimal" min="0" max="99" step="0.1"></label>
+      <button id="btnPriceReset" class="text-btn">Use catalog prices</button>
+    </div>
+  </div>
 </div>
 
 <!-- AR ready sheet -->
