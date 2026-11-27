@@ -64,8 +64,8 @@ export async function buildUsdz(display, catalog) {
 
   // No pallet: product stands straight on the floor (Andrew, 2026-11-27).
   for (const b of lay.boxes) {
-    const c = b.c;
-    const w = c.w * IN, h = c.h * IN, d = c.d * IN;
+    const c = b.c; // photos and colour; size comes from the box (a case or a Bota unit)
+    const w = b.w * IN, h = b.h * IN, d = b.d * IN;
     const x = b.x * IN, y = b.y * IN, z = b.z * IN;
     const [front, side, back, flat] = await Promise.all([
       material(c.front, c.color),

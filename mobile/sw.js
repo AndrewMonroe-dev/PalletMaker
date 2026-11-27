@@ -3,7 +3,7 @@
    RELEASE RULE: bump VERSION whenever any file in mobile/ changes. The changed sw.js is what tells
    the phone to fetch the new files. Without a bump the phone keeps the old copy. */
 
-const VERSION = 'pm-mobile-1';
+const VERSION = 'pm-mobile-2';
 const FILES = [
   './',
   'index.html',

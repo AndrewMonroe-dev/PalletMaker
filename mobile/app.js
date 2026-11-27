@@ -6,7 +6,7 @@
      catalog  -> { loadedAt, fileName, cases: [...], images: { key: dataUrl }, skipped }
      displays -> [ display, ... ]  (format documented in layout.js) */
 
-import { layoutDisplay, displayWarnings, fmtIn } from './layout.js';
+import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS } from './layout.js';
 
 // ---------- storage ----------
 
@@ -90,6 +90,8 @@ function buildCatalog(backup, fileName) {
       name: (c.name || it.name || 'Case').trim(),
       sub: `${it.name || ''}${it.name ? ', ' : ''}${c.rows}x${c.cols}x${c.layers}`,
       w, d, h,
+      // one unit's own size, used for the open units on top when the Bota switch is on
+      uw: Number(it.width), ud: Number(it.depth), uh: Number(it.height),
       front: imgKey('f', sw && sw.image),
       side: imgKey('s', sw && sw.sideImage),
       back: imgKey('b', sw && sw.backImage),
@@ -161,7 +163,7 @@ function newDisplay() {
 function summary(d) {
   const lay = layoutDisplay(d, casesById);
   const cols = d.rows.reduce((s, r) => s + r.length, 0);
-  return `${d.rows.length} row${d.rows.length === 1 ? '' : 's'}, ${cols} column${cols === 1 ? '' : 's'}, ${lay.caseCount} case${lay.caseCount === 1 ? '' : 's'}`;
+  return `${d.bota ? 'Bota, ' : ''}${d.rows.length} row${d.rows.length === 1 ? '' : 's'}, ${cols} column${cols === 1 ? '' : 's'}, ${countText(lay)}`;
 }
 
 // ---------- rendering helpers ----------
@@ -284,6 +286,7 @@ function renderBuild() {
       if (c) tile.append(photo(c), el('div', { class: 'nm', text: c.name }));
       else tile.append(el('div', { class: 'ph', text: 'Not in catalog' }), el('div', { class: 'nm', text: 'Tap to swap' }));
       tile.append(el('span', { class: 'ct', text: '×' + col.count }));
+      if (c && current.bota) tile.append(el('span', { class: 'bt', text: `+${BOTA_UNITS} units` }));
       cols.append(tile);
     });
     cols.append(el('button', { class: 'add-tile', text: '+', 'aria-label': 'Add a column', onclick: () => openPicker({ type: 'add', r }) }));
@@ -299,9 +302,10 @@ function renderBuild() {
     rowsEl.append(el('div', { class: 'row-card' }, el('div', { class: 'row-head' }, label, back, fwd, del), cols));
   }
 
+  $('chkBota').checked = !!current.bota;
   const lay = layoutDisplay(current, casesById);
   $('sizeText').textContent = lay.boxes.length
-    ? `${fmtIn(lay.width)} W × ${fmtIn(lay.depth)} D × ${fmtIn(lay.height)} H in\n${lay.caseCount} case${lay.caseCount === 1 ? '' : 's'}`
+    ? `${fmtIn(lay.width)} W × ${fmtIn(lay.depth)} D × ${fmtIn(lay.height)} H in\n${countText(lay)}`
     : 'Tap + to add cases';
   $('sizeText').style.whiteSpace = 'pre-line';
   $('btnAr').disabled = !lay.boxes.length;
@@ -479,6 +483,7 @@ function bind() {
     renderBuild();
     window.scrollTo(0, 0);
   });
+  $('chkBota').addEventListener('change', (e) => { current.bota = e.target.checked; touch(); renderBuild(); });
   $('btnAr').addEventListener('click', handleAr);
 
   $('btnMinus').addEventListener('click', () => changeCount(-1));
