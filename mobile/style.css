@@ -18,6 +18,9 @@
 [hidden] { display: none !important; }
 
 html, body { margin: 0; background: var(--bg); color: var(--text); }
+/* No double-tap zoom: quick taps on + and - (stack height, POS sign width) were zooming the
+   page on iPhone (Andrew, 2026-11-27). Pinch zoom still works. */
+html { touch-action: manipulation; }
 body {
   font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   font-size: 16px;
