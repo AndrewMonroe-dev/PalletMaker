@@ -214,6 +214,7 @@ function hintDismissed() {
 
 function renderHome() {
   $('title').textContent = 'PalletMaker';
+  $('header-logo').hidden = false;
   $('btnBack').hidden = true;
   $('btnRename').hidden = true;
   $('viewBuild').hidden = true;
@@ -262,6 +263,7 @@ function deleteDisplay(d) {
 
 function openBuild(d) {
   current = d;
+  $('header-logo').hidden = true; // room for long display names next to Back and Rename
   $('viewHome').hidden = true;
   $('viewBuild').hidden = false;
   $('buildBar').hidden = false;

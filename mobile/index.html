@@ -13,6 +13,15 @@
 <link rel="icon" type="image/png" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="style.css">
+<script>
+  // Same rule as the desktop: skip the launch intro after the first load in a session (one app
+  // launch) and when the phone asks for reduced motion.
+  try {
+    if (sessionStorage.getItem('pm-splash-seen') || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.documentElement.classList.add('no-splash');
+    }
+  } catch (e) { /* storage blocked: the intro just plays */ }
+</script>
 <!-- The phone version bundles its own copy of three.js 0.160 (vendor/) so it works with no
      signal once it has been opened one time. Same version the desktop AR export uses. -->
 <script type="importmap">
@@ -21,9 +30,14 @@
 </head>
 <body>
 
+<!-- Launch intro, the desktop's own animation (../js/splash.js plays it and flies it into #header-logo) -->
+<div class="splash" id="splash" aria-hidden="true">
+  <div class="logo-stage" id="logo-stage"></div>
+</div>
+
 <header class="bar top">
   <button id="btnBack" class="icon-btn" hidden aria-label="Back to displays">&#8249; Displays</button>
-  <h1 id="title">PalletMaker</h1>
+  <h1><span class="header-logo" id="header-logo" aria-hidden="true"></span><span id="title">PalletMaker</span></h1>
   <button id="btnRename" class="icon-btn" hidden>Rename</button>
 </header>
 
@@ -131,6 +145,10 @@
 <div id="busy" class="busy" hidden><div><div class="spinner"></div><div id="busyText">Working...</div></div></div>
 <div id="toast" class="toast" hidden></div>
 
+<!-- Shared with the desktop, one copy of each. They are in the offline cache list in sw.js. -->
+<script src="../vendor/lottie_light.min.js"></script>
+<script src="../js/introAnimation.js"></script>
+<script src="../js/splash.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -1,9 +1,11 @@
 /* Offline cache for the phone version, so it opens and builds AR with no signal in a store.
    Cache-first: every file below is stored on first visit and served from the phone after that.
    RELEASE RULE: bump VERSION whenever any file in mobile/ changes. The changed sw.js is what tells
-   the phone to fetch the new files. Without a bump the phone keeps the old copy. */
+   the phone to fetch the new files. Without a bump the phone keeps the old copy.
+   The launch intro files below live in the DESKTOP folders (../vendor, ../js) and are shared with
+   it, so a change to the desktop intro also needs a bump here to reach phones. */
 
-const VERSION = 'pm-mobile-2';
+const VERSION = 'pm-mobile-3';
 const FILES = [
   './',
   'index.html',
@@ -14,6 +16,9 @@ const FILES = [
   'manifest.webmanifest',
   'icon-180.png',
   'icon-512.png',
+  '../vendor/lottie_light.min.js',
+  '../js/introAnimation.js',
+  '../js/splash.js',
   'vendor/three/build/three.module.js',
   'vendor/three/examples/jsm/exporters/USDZExporter.js',
   'vendor/three/examples/jsm/libs/fflate.module.js',
