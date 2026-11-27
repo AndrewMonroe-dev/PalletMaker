@@ -598,16 +598,8 @@ async function handleAr() {
     const safe = current.name.replace(/[^\w\- ]+/g, '').trim() || 'display';
     arFile = new File([blob], safe + '.usdz', { type: 'model/vnd.usdz+zip' });
     // allowsContentScaling=0 locks Quick Look to real-world size (no pinch to resize).
-    // checkoutTitle, checkoutSubtitle and callToAction fill Quick Look's own banner along the
-    // bottom of both the AR and Object views (Andrew 2026-11-27: total cases and store profit
-    // there). Apple only shows the banner with a button, so the button is the profit and tapping
-    // it does nothing. The banner comes from this link, a saved or sent .usdz has none.
-    const t = orderTotals(orderLines(current, casesById), current);
-    const q = (s) => encodeURIComponent(s);
-    $('arLink').href = arUrl + '#allowsContentScaling=0' +
-      '&checkoutTitle=' + q(`${t.cases} case${t.cases === 1 ? '' : 's'}`) +
-      '&checkoutSubtitle=' + q(current.name) +
-      '&callToAction=' + q(t.retail > 0 ? `${money(t.profit)} profit` : 'No prices yet');
+    // Totals are a sign inside the model (ar.js), not Quick Look's banner, which did not show.
+    $('arLink').href = arUrl + '#allowsContentScaling=0';
     $('arSheet').hidden = false;
   } catch (e) {
     console.error(e);

@@ -15,10 +15,21 @@
 
 import * as THREE from 'three';
 import { USDZExporter } from './vendor/three/examples/jsm/exporters/USDZExporter.js';
-import { layoutDisplay } from './layout.js';
+import { layoutDisplay, orderLines, orderTotals } from './layout.js';
 
 const IN = 0.0254; // inches to metres
 const TEX_MAX = 512;
+
+// Totals sign (Andrew 2026-11-27): total cases, store cost and store profit on a small sign on the
+// floor at the front of the display, leaning back so it reads from standing height. It is part
+// of the model, so it shows in AR, in Object view and in a saved or sent file. (Quick Look's own
+// banner, set through the link, did not show on his iPhone, likely because the file opens from
+// an in-memory blob link, so it was dropped.)
+const SIGN_H = 6;          // inches, along the sign
+const SIGN_MIN_W = 18;     // inches, never narrower than this
+const SIGN_LEAN = 55 * Math.PI / 180; // leaning back from upright
+const SIGN_GAP = 1;        // inches between the sign's top edge and the display's front
+const SIGN_PX = 256;       // canvas pixels per SIGN_H, text stays sharp
 
 export async function buildUsdz(display, catalog) {
   const casesById = new Map(catalog.cases.map(c => [c.id, c]));
@@ -91,6 +102,19 @@ export async function buildUsdz(display, catalog) {
     }
   }
 
+  // Totals sign, see SIGN_* above. Bottom edge on the floor, top edge SIGN_GAP in front of the display.
+  {
+    const t = orderTotals(orderLines(display, casesById), display);
+    const w = Math.max(SIGN_MIN_W, lay.width);
+    const tex = totalsTexture(t, w);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, roughness: 0.9, metalness: 0 });
+    const zBottom = lay.depth / 2 + SIGN_GAP + SIGN_H * Math.sin(SIGN_LEAN);
+    const y = (SIGN_H / 2) * Math.cos(SIGN_LEAN);
+    const z = zBottom - (SIGN_H / 2) * Math.sin(SIGN_LEAN);
+    // negative x rotation leans the top back toward the display and turns the face up to the viewer
+    addFace(new THREE.PlaneGeometry(w * IN, SIGN_H * IN), mat, 0, y * IN, z * IN, -SIGN_LEAN, 0);
+  }
+
   // The exporter reads each mesh's world matrix, which is only filled in by a render or this.
   scene.updateMatrixWorld(true);
 
@@ -119,4 +143,59 @@ function loadTexture(dataUrl, max = TEX_MAX) {
     img.onerror = () => resolve(null);
     img.src = dataUrl;
   });
+}
+
+// Draws the totals sign: total cases on top, store cost and store profit below, white and green on
+// dark. Canvas keeps the sign's own shape (w x SIGN_H inches), capped at 2048 px wide.
+function totalsTexture(t, wIn) {
+  const money = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  const canvas = document.createElement('canvas');
+  canvas.height = SIGN_PX;
+  canvas.width = Math.min(2048, Math.round(SIGN_PX * wIn / SIGN_H));
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#14161a';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.strokeStyle = '#e6b422';
+  g.lineWidth = 6;
+  g.strokeRect(3, 3, canvas.width - 6, canvas.height - 6);
+
+  const font = (px, weight) => `${weight} ${px}px -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
+  // shrink a line's font until it fits the sign's width
+  const fit = (text, px, weight) => {
+    let size = px;
+    g.font = font(size, weight);
+    while (size > 12 && g.measureText(text).width > canvas.width * 0.92) { size -= 2; g.font = font(size, weight); }
+    return size;
+  };
+
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const cx = canvas.width / 2;
+  const top = `${t.cases} case${t.cases === 1 ? '' : 's'}`;
+  g.fillStyle = '#ffffff';
+  fit(top, 96, 700);
+  g.fillText(top, cx, canvas.height * 0.33);
+
+  if (t.retail > 0) {
+    const cost = `Cost ${money(t.cost)}`;
+    const profit = `Profit ${money(t.profit)}`;
+    const gap = '     ';
+    const size = fit(cost + gap + profit, 72, 600);
+    g.font = font(size, 600);
+    const wCost = g.measureText(cost + gap).width;
+    const wAll = wCost + g.measureText(profit).width;
+    g.textAlign = 'left';
+    g.fillStyle = '#e8e9ec';
+    g.fillText(cost, cx - wAll / 2, canvas.height * 0.72);
+    g.fillStyle = '#5fd38a';
+    g.fillText(profit, cx - wAll / 2 + wCost, canvas.height * 0.72);
+  } else {
+    g.fillStyle = '#9aa0ac';
+    fit('No prices yet', 64, 600);
+    g.fillText('No prices yet', cx, canvas.height * 0.72);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
