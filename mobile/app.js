@@ -485,6 +485,13 @@ function bind() {
     renderBuild();
     window.scrollTo(0, 0);
   });
+  // rows[0] is the front, so a new front row goes at index 0 and the others move back one
+  $('btnAddRowFront').addEventListener('click', () => {
+    current.rows.unshift([]);
+    touch();
+    renderBuild();
+    window.scrollTo(0, document.body.scrollHeight);
+  });
   $('chkBota').addEventListener('change', (e) => { current.bota = e.target.checked; touch(); renderBuild(); });
   $('btnAr').addEventListener('click', handleAr);
 
