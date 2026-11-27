@@ -4,9 +4,9 @@
    Display format, phone only:
      { id, name, bota: true|false, rows: [ [ { caseId, count }, ... ], ... ],
        pos: null | { dataUrl, aspect, width },
-       price: null | { cost, unitRetail, upc },  (this display's own cost per case $, store
-                                         retail price per unit $ and units per case, a null
-                                         field falls back to the catalog), updatedAt }
+       price: null | { unitCost, unitRetail, upc },  (this display's own unit cost $, store
+                                         price per unit $ and units per case, a null field
+                                         falls back to the catalog), updatedAt }
    rows[0] is the FRONT row. Each row is a left-to-right line of columns. Each column is one case
    stacked `count` high.
 
@@ -154,21 +154,28 @@ export function catalogUnitRetail(c, upc) {
   return c.cost / (1 - Math.min(c.margin, 99.99) / 100) / upc;
 }
 
-/* Money for the order. Cost per case, store retail price per UNIT and units per case (Andrew
-   2026-11-27: retail is the shelf price of one unit) come from the display's own price when set
-   (his option 2), else from the catalog. Each falls back on its own, so a deal cost keeps the
-   catalog retail. Retail per case = retail per unit x units per case. A line missing any of the
-   three is left out of the money and counted in `unpriced`. */
+/* The catalog's unit cost: the desktop's cost per case split over the units in a case
+   (Bota $45 / 3 = $15). Null when the desktop has no cost. */
+export function catalogUnitCost(c, upc) {
+  return c.cost > 0 && upc > 0 ? c.cost / upc : null;
+}
+
+/* Money for the order, all per unit (Andrew 2026-11-27): unit cost (what the store pays for one
+   unit), store price per unit (what it charges for one) and units per case come from the
+   display's own price when set (his option 2), else from the catalog. Each falls back on its
+   own, so a typed unit cost keeps the catalog store price. Per case = per unit x units per case,
+   so profit per case = (store price - unit cost) x units. A line missing any of the three is
+   left out of the money and counted in `unpriced`. */
 export function orderTotals(lines, display) {
   const p = display.price || {};
   let cases = 0, cost = 0, retail = 0, unpriced = 0;
   for (const { c, cases: n } of lines) {
     cases += n;
-    const each = p.cost != null ? p.cost : c.cost;
     const upc = unitsPerCase(c, display);
+    const unitCost = p.unitCost != null ? p.unitCost : catalogUnitCost(c, upc);
     const unit = p.unitRetail != null ? p.unitRetail : catalogUnitRetail(c, upc);
-    if (!(each > 0) || !(upc > 0) || !(unit > 0)) { unpriced++; continue; }
-    cost += n * each;
+    if (!(unitCost > 0) || !(upc > 0) || !(unit > 0)) { unpriced++; continue; }
+    cost += n * unitCost * upc;
     retail += n * unit * upc;
   }
   return { cases, cost, retail, profit: retail - cost, unpriced };

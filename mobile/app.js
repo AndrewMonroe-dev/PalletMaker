@@ -6,7 +6,7 @@
      catalog  -> { loadedAt, fileName, cases: [...], images: { key: dataUrl }, skipped }
      displays -> [ display, ... ]  (format documented in layout.js) */
 
-import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals, unitsPerCase, catalogUnitRetail } from './layout.js';
+import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals, unitsPerCase, catalogUnitRetail, catalogUnitCost } from './layout.js';
 
 // ---------- storage ----------
 
@@ -529,9 +529,9 @@ function openOrder() {
     const set = [...new Set(vals.filter(v => v > 0).map(v => v.toFixed(2)))];
     return set.length === 1 ? set[0] : set.length ? 'varies' : 'none';
   };
-  $('inCost').value = p.cost != null ? p.cost : '';
+  $('inUnitCost').value = p.unitCost != null ? p.unitCost : '';
   $('inUnitRetail').value = p.unitRetail != null ? p.unitRetail : '';
-  $('inCost').placeholder = hint(lines.map(l => l.c.cost));
+  $('inUnitCost').placeholder = hint(lines.map(l => catalogUnitCost(l.c, unitsPerCase(l.c, current))));
   $('inUnitRetail').placeholder = hint(lines.map(l => catalogUnitRetail(l.c, unitsPerCase(l.c, current))));
   // Bota: 3 units per case, baked in and not editable (Andrew 2026-11-27)
   const bota = !!current.bota;
@@ -562,9 +562,10 @@ function renderOrderTotals() {
     const oldCatalog = lines.some(l => l.c.cost === undefined || (!current.bota && l.c.upc === undefined));
     box.append(el('div', { class: 'warn', text: oldCatalog
       ? 'Load your catalog again (Displays, Update catalog) to bring in the desktop prices and units per case, or type them below.'
-      : `${t.unpriced} SKU${t.unpriced === 1 ? ' is' : 's are'} missing a cost, retail price or units per case, left out of the money. Type them below or set them on the desktop.` }));
+      : `${t.unpriced} SKU${t.unpriced === 1 ? ' is' : 's are'} missing a unit cost, store price or units per case, left out of the money. Type them below or set them on the desktop.` }));
   }
-  const own = !!current.price;
+  const pr = current.price;
+  const own = !!pr && (pr.unitCost != null || pr.unitRetail != null || pr.upc != null);
   $('priceNote').textContent = own
     ? 'This display uses its own price. Blank boxes use the catalog.'
     : 'Using the catalog prices from the desktop. Type here to change them for this display only.';
@@ -576,11 +577,11 @@ function priceInput(key, id) {
   const v = raw === '' ? null : Number(raw);
   if (v != null && !(v >= 0)) return; // half-typed or negative, wait for a real number
   if (key === 'upc' && v != null && !(v >= 1)) return; // a case holds at least 1 unit
-  // { cost, unitRetail, upc } only: margin or per-case retail typed in earlier versions is dropped
+  // { unitCost, unitRetail, upc } only: case cost, margin or per-case retail from earlier versions is dropped
   const old = current.price || {};
   const keep = (k) => (old[k] != null ? old[k] : null);
-  current.price = { cost: keep('cost'), unitRetail: keep('unitRetail'), upc: keep('upc'), [key]: v };
-  if (current.price.cost == null && current.price.unitRetail == null && current.price.upc == null) current.price = null;
+  current.price = { unitCost: keep('unitCost'), unitRetail: keep('unitRetail'), upc: keep('upc'), [key]: v };
+  if (current.price.unitCost == null && current.price.unitRetail == null && current.price.upc == null) current.price = null;
   touch();
   renderOrderTotals();
 }
@@ -679,7 +680,7 @@ function bind() {
   $('btnAr').addEventListener('click', handleAr);
   $('btnOrder').addEventListener('click', openOrder);
   $('btnOrderDone').addEventListener('click', () => { $('order').hidden = true; });
-  $('inCost').addEventListener('input', () => priceInput('cost', 'inCost'));
+  $('inUnitCost').addEventListener('input', () => priceInput('unitCost', 'inUnitCost'));
   $('inUnitRetail').addEventListener('input', () => priceInput('unitRetail', 'inUnitRetail'));
   $('inUpc').addEventListener('input', () => priceInput('upc', 'inUpc'));
   $('btnPriceReset').addEventListener('click', () => {
