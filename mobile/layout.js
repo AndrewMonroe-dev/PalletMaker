@@ -4,8 +4,9 @@
    Display format, phone only:
      { id, name, bota: true|false, rows: [ [ { caseId, count }, ... ], ... ],
        pos: null | { dataUrl, aspect, width },
-       price: null | { cost, margin },  (this display's own cost per case $ and store margin %,
-                                         a null field falls back to the catalog), updatedAt }
+       price: null | { cost, retail },  (this display's own cost per case $ and store retail
+                                         price per case $, a null field falls back to the
+                                         catalog), updatedAt }
    rows[0] is the FRONT row. Each row is a left-to-right line of columns. Each column is one case
    stacked `count` high.
 
@@ -135,23 +136,28 @@ export function orderLines(display, casesById) {
   return [...byId.values()];
 }
 
-/* Money for the order. Cost per case and store margin come from the display's own price when set
-   (Andrew's option 2), else from the desktop item type. Retail per case = cost / (1 - margin), the
-   same formula as the desktop (cases.js, itemTypes.js), margin capped at 99.99 % like there.
-   A line with no cost above $0 or no margin is left out of the money and counted in `unpriced`. */
+/* The catalog's store retail price for one case: the desktop's cost / (1 - margin) (cases.js,
+   itemTypes.js), margin capped at 99.99 % like there. Null when the desktop has no cost or margin.
+   typeof check because null >= 0 is true in JavaScript. */
+export function catalogRetail(c) {
+  if (!(c.cost > 0) || typeof c.margin !== 'number' || !(c.margin >= 0)) return null;
+  return c.cost / (1 - Math.min(c.margin, 99.99) / 100);
+}
+
+/* Money for the order. Cost per case and store retail price per case (Andrew 2026-11-27: retail
+   price instead of margin, per case) come from the display's own price when set (his option 2),
+   else from the catalog. The two fall back separately, so a deal cost keeps the catalog retail.
+   A line with no cost or no retail above $0 is left out of the money and counted in `unpriced`. */
 export function orderTotals(lines, price) {
   const p = price || {};
   let cases = 0, cost = 0, retail = 0, unpriced = 0;
   for (const { c, cases: n } of lines) {
     cases += n;
     const each = p.cost != null ? p.cost : c.cost;
-    const marginPct = p.margin != null ? p.margin : c.margin;
-    // typeof check because null >= 0 is true in JavaScript
-    if (!(each > 0) || typeof marginPct !== 'number' || !(marginPct >= 0)) { unpriced++; continue; }
-    const m = Math.min(marginPct, 99.99) / 100;
+    const shelf = p.retail != null ? p.retail : catalogRetail(c);
+    if (!(each > 0) || !(shelf > 0)) { unpriced++; continue; }
     cost += n * each;
-    retail += n * each / (1 - m);
+    retail += n * shelf;
   }
-  const profit = retail - cost;
-  return { cases, cost, retail, profit, margin: retail > 0 ? profit / retail * 100 : 0, unpriced };
+  return { cases, cost, retail, profit: retail - cost, unpriced };
 }

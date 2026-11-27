@@ -6,7 +6,7 @@
      catalog  -> { loadedAt, fileName, cases: [...], images: { key: dataUrl }, skipped }
      displays -> [ display, ... ]  (format documented in layout.js) */
 
-import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals } from './layout.js';
+import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals, catalogRetail } from './layout.js';
 
 // ---------- storage ----------
 
@@ -524,14 +524,14 @@ function openOrder() {
 
   // the boxes show this display's own price, blank means the catalog's, shown as the hint
   const p = current.price || {};
-  const catVal = (key) => {
-    const vals = [...new Set(lines.map(l => l.c[key]).filter(v => v != null && (key !== 'cost' || v > 0)))];
-    return vals.length === 1 ? String(vals[0]) : vals.length ? 'varies' : '';
+  const hint = (vals) => {
+    const set = [...new Set(vals.filter(v => v > 0).map(v => v.toFixed(2)))];
+    return set.length === 1 ? set[0] : set.length ? 'varies' : 'none';
   };
   $('inCost').value = p.cost != null ? p.cost : '';
-  $('inMargin').value = p.margin != null ? p.margin : '';
-  $('inCost').placeholder = catVal('cost') || 'none';
-  $('inMargin').placeholder = catVal('margin') || 'none';
+  $('inRetail').value = p.retail != null ? p.retail : '';
+  $('inCost').placeholder = hint(lines.map(l => l.c.cost));
+  $('inRetail').placeholder = hint(lines.map(l => catalogRetail(l.c)));
   renderOrderTotals();
   $('order').hidden = false;
   $('order').scrollTop = 0;
@@ -543,8 +543,7 @@ function renderOrderTotals() {
   const rows = [
     ['Total cases', String(t.cases)],
     ['Store cost', money(t.cost)],
-    ['Retail value', money(t.retail)],
-    ['Store margin', (Math.round(t.margin * 10) / 10) + ' %']
+    ['Retail value', money(t.retail)]
   ];
   const box = $('orderTotals');
   box.replaceChildren();
@@ -554,9 +553,9 @@ function renderOrderTotals() {
     const oldCatalog = lines.some(l => l.c.cost === undefined);
     box.append(el('div', { class: 'warn', text: oldCatalog
       ? 'Load your catalog again (Displays, Update catalog) to bring in the desktop prices, or type a cost per case below.'
-      : `${t.unpriced} SKU${t.unpriced === 1 ? ' has' : 's have'} no cost per case, left out of the money. Type one below or set it on the desktop.` }));
+      : `${t.unpriced} SKU${t.unpriced === 1 ? ' has' : 's have'} no cost or retail price, left out of the money. Type them below or set them on the desktop.` }));
   }
-  const own = current.price && (current.price.cost != null || current.price.margin != null);
+  const own = current.price && (current.price.cost != null || current.price.retail != null);
   $('priceNote').textContent = own
     ? 'This display uses its own price. Blank boxes use the catalog.'
     : 'Using the catalog prices from the desktop. Type here to change them for this display only.';
@@ -565,11 +564,12 @@ function renderOrderTotals() {
 
 function priceInput(key, id) {
   const raw = $(id).value.trim();
-  let v = raw === '' ? null : Number(raw);
+  const v = raw === '' ? null : Number(raw);
   if (v != null && !(v >= 0)) return; // half-typed or negative, wait for a real number
-  if (key === 'margin' && v != null) v = Math.min(v, 99.99);
-  current.price = Object.assign({ cost: null, margin: null }, current.price, { [key]: v });
-  if (current.price.cost == null && current.price.margin == null) current.price = null;
+  // { cost, retail } only: a margin typed before the switch to retail price is dropped here
+  const old = current.price || {};
+  current.price = { cost: old.cost != null ? old.cost : null, retail: old.retail != null ? old.retail : null, [key]: v };
+  if (current.price.cost == null && current.price.retail == null) current.price = null;
   touch();
   renderOrderTotals();
 }
@@ -585,8 +585,17 @@ async function handleAr() {
     arUrl = URL.createObjectURL(blob);
     const safe = current.name.replace(/[^\w\- ]+/g, '').trim() || 'display';
     arFile = new File([blob], safe + '.usdz', { type: 'model/vnd.usdz+zip' });
-    // allowsContentScaling=0 locks Quick Look to real-world size (no pinch to resize)
-    $('arLink').href = arUrl + '#allowsContentScaling=0';
+    // allowsContentScaling=0 locks Quick Look to real-world size (no pinch to resize).
+    // checkoutTitle, checkoutSubtitle and callToAction fill Quick Look's own banner along the
+    // bottom of both the AR and Object views (Andrew 2026-11-27: total cases and store profit
+    // there). Apple only shows the banner with a button, so the button is the profit and tapping
+    // it does nothing. The banner comes from this link, a saved or sent .usdz has none.
+    const t = orderTotals(orderLines(current, casesById), current.price);
+    const q = (s) => encodeURIComponent(s);
+    $('arLink').href = arUrl + '#allowsContentScaling=0' +
+      '&checkoutTitle=' + q(`${t.cases} case${t.cases === 1 ? '' : 's'}`) +
+      '&checkoutSubtitle=' + q(current.name) +
+      '&callToAction=' + q(t.retail > 0 ? `${money(t.profit)} profit` : 'No prices yet');
     $('arSheet').hidden = false;
   } catch (e) {
     console.error(e);
@@ -660,7 +669,7 @@ function bind() {
   $('btnOrder').addEventListener('click', openOrder);
   $('btnOrderDone').addEventListener('click', () => { $('order').hidden = true; });
   $('inCost').addEventListener('input', () => priceInput('cost', 'inCost'));
-  $('inMargin').addEventListener('input', () => priceInput('margin', 'inMargin'));
+  $('inRetail').addEventListener('input', () => priceInput('retail', 'inRetail'));
   $('btnPriceReset').addEventListener('click', () => {
     current.price = null;
     touch();
