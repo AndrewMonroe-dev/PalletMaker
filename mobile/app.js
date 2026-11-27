@@ -163,7 +163,7 @@ function newDisplay() {
 function summary(d) {
   const lay = layoutDisplay(d, casesById);
   const cols = d.rows.reduce((s, r) => s + r.length, 0);
-  return `${d.bota ? 'Bota, ' : ''}${d.rows.length} row${d.rows.length === 1 ? '' : 's'}, ${cols} column${cols === 1 ? '' : 's'}, ${countText(lay)}`;
+  return `${d.bota ? 'Bota, ' : ''}${d.pos ? 'POS sign, ' : ''}${d.rows.length} row${d.rows.length === 1 ? '' : 's'}, ${cols} column${cols === 1 ? '' : 's'}, ${countText(lay)}`;
 }
 
 // ---------- rendering helpers ----------
@@ -311,6 +311,7 @@ function renderBuild() {
     : 'Tap + to add cases';
   $('sizeText').style.whiteSpace = 'pre-line';
   $('btnAr').disabled = !lay.boxes.length;
+  renderPos(lay);
 
   const warn = $('warnings');
   warn.replaceChildren(...displayWarnings(lay).map(t => el('div', { class: 'warn', text: t })));
@@ -427,6 +428,81 @@ function pick(c) {
   renderBuild();
 }
 
+// ---------- POS sign ----------
+
+const POS_MAX = 1024;  // px, longest side kept on the phone (text has to stay readable in AR)
+const POS_STEP = 2;    // inches per + or - tap
+const POS_MIN = 4;
+const POS_MAXW = 120;
+
+// Reads the picked picture, shrinks it, and keeps it as PNG so the see-through parts survive.
+function readPosImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const s = Math.min(1, POS_MAX / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * s));
+      canvas.height = Math.max(1, Math.round(img.height * s));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve({ dataUrl: canvas.toDataURL('image/png'), aspect: img.height / img.width });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That file could not be opened as a picture.')); };
+    img.src = url;
+  });
+}
+
+async function handlePosFile(file) {
+  busy('Adding sign...');
+  try {
+    const { dataUrl, aspect } = await readPosImage(file);
+    const keepWidth = current.pos && current.pos.width;
+    const w = keepWidth || layoutDisplay(current, casesById).width || 24;
+    current.pos = { dataUrl, aspect, width: clampPos(w) };
+    touch();
+    renderBuild();
+    window.scrollTo(0, 0);
+  } catch (e) {
+    toast(e.message || String(e), 6000);
+  } finally {
+    busy(null);
+  }
+}
+
+function clampPos(w) {
+  return Math.max(POS_MIN, Math.min(POS_MAXW, Math.round(w * 10) / 10));
+}
+
+function changePosWidth(delta) {
+  current.pos.width = clampPos(current.pos.width + delta);
+  touch();
+  renderBuild();
+}
+
+function fitPos() {
+  const w = layoutDisplay(current, casesById).width;
+  if (!w) return;
+  current.pos.width = clampPos(w);
+  touch();
+  renderBuild();
+}
+
+function renderPos(lay) {
+  const pos = current.pos;
+  $('btnAddPos').hidden = !!pos;
+  $('posCard').hidden = !pos;
+  if (!pos) return;
+  if ($('posImg').src !== pos.dataUrl) $('posImg').src = pos.dataUrl;
+  const h = pos.width * pos.aspect;
+  $('posDims').textContent = `${fmtIn(pos.width)} W × ${fmtIn(h)} H in` +
+    (lay.boxes.length ? `, ${fmtIn(lay.height - h)} in off the floor` : ', add cases to place it');
+  $('btnPosMinus').disabled = pos.width <= POS_MIN;
+  $('btnPosPlus').disabled = pos.width >= POS_MAXW;
+  $('btnPosFit').disabled = !lay.width || Math.abs(lay.width - pos.width) < 0.05;
+}
+
 // ---------- AR ----------
 
 async function handleAr() {
@@ -491,6 +567,22 @@ function bind() {
     touch();
     renderBuild();
     window.scrollTo(0, document.body.scrollHeight);
+  });
+  $('btnAddPos').addEventListener('click', () => $('filePos').click());
+  $('btnPosReplace').addEventListener('click', () => $('filePos').click());
+  $('filePos').addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) handlePosFile(f);
+  });
+  $('btnPosMinus').addEventListener('click', () => changePosWidth(-POS_STEP));
+  $('btnPosPlus').addEventListener('click', () => changePosWidth(POS_STEP));
+  $('btnPosFit').addEventListener('click', fitPos);
+  $('btnPosRemove').addEventListener('click', () => {
+    if (!confirm('Remove the POS sign from this display?')) return;
+    current.pos = null;
+    touch();
+    renderBuild();
   });
   $('chkBota').addEventListener('change', (e) => { current.bota = e.target.checked; touch(); renderBuild(); });
   $('btnAr').addEventListener('click', handleAr);

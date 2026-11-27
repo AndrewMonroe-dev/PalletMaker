@@ -2,7 +2,8 @@
    Used by the build screen (size readout, warnings) and by ar.js (the AR model).
 
    Display format, phone only:
-     { id, name, bota: true|false, rows: [ [ { caseId, count }, ... ], ... ], updatedAt }
+     { id, name, bota: true|false, rows: [ [ { caseId, count }, ... ], ... ],
+       pos: null | { dataUrl, aspect, width }, updatedAt }
    rows[0] is the FRONT row. Each row is a left-to-right line of columns. Each column is one case
    stacked `count` high.
 
@@ -16,6 +17,12 @@
    the cases below. With `bota` on, each column gets those 3 units at real unit size, centered on
    the column and flush with its front. When 3 units are wider than the case, the column takes
    the units' width so neighbouring units never overlap (the cases below get a gap instead).
+
+   POS sign (Andrew 2026-11-27): one optional transparent PNG per display, standing upright like
+   the desktop's image panels. Centered left to right, bottom resting on the tallest point of the
+   display, flush with the back edge so the product stays in front of it. `width` is in inches
+   (starts at the display's width, then + and - on the build screen), height = width x `aspect`
+   (the picture's own height / width). Counted in the overall height.
 
    Every box carries its own w/h/d plus `c` (the catalog case, for photos and colour).
    Axes: x to the right, y up, z toward the viewer (front). Origin at floor level, centered. */
@@ -75,7 +82,16 @@ export function layoutDisplay(display, casesById) {
     rowFront -= r.depth;
   }
 
-  return { boxes, width, depth, height, caseCount, unitCount, missing, needsReload };
+  let sign = null;
+  const pos = display.pos;
+  if (pos && pos.dataUrl && boxes.length) {
+    const w = pos.width > 0 ? pos.width : width;
+    const h = w * pos.aspect;
+    sign = { w, h, x: 0, y: height + h / 2, z: -depth / 2 };
+    height += h;
+  }
+
+  return { boxes, sign, width, depth, height, caseCount, unitCount, missing, needsReload };
 }
 
 export function displayWarnings(lay) {

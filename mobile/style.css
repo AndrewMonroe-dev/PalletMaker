@@ -112,6 +112,17 @@ main {
 .side-label { text-align: center; font-size: 0.72rem; letter-spacing: 0.2em; color: var(--text-dim); margin: 6px 0; }
 #btnAddRow { margin-bottom: 10px; }
 #btnAddRowFront { margin-top: 2px; }
+
+/* POS sign card on the build screen. Checkerboard behind the picture shows its see-through parts. */
+.pos-card { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; }
+.pos-card img {
+  width: 96px; height: 96px; object-fit: contain; border-radius: 8px; flex: 0 0 96px;
+  background: repeating-conic-gradient(#2a2e36 0% 25%, #1d2026 0% 50%) 50% / 16px 16px;
+}
+.pos-body { flex: 1; min-width: 0; }
+.pos-size { display: flex; gap: 8px; margin-top: 6px; }
+.pos-size button { flex: 1; min-height: 40px; padding: 6px 8px; }
+#btnAddPos { margin-bottom: 10px; }
 .row-card {
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
   margin-bottom: 10px; padding: 8px 0 10px;
@@ -227,3 +238,4 @@ html:not(.no-splash):not(.logo-ready) .header-logo { visibility: hidden; animati
   background: #2c3038; border: 1px solid var(--border); border-radius: var(--radius);
   padding: 12px 14px; text-align: center;
 }
+.text-btn.danger { color: #ff8a86; }

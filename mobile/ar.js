@@ -80,6 +80,17 @@ export async function buildUsdz(display, catalog) {
     addFace(plane(w, d), flat, x, y + h / 2, z, -Math.PI / 2, 0);     // top
   }
 
+  // POS sign: one upright face, transparent where the PNG is (same material as the desktop's
+  // image panels). Shrunk to 1024 px, not 512, because a sign has text that has to stay readable.
+  if (lay.sign) {
+    const s = lay.sign;
+    const tex = await loadTexture(display.pos.dataUrl, 1024);
+    if (tex) {
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, transparent: true, roughness: 0.85, metalness: 0 });
+      addFace(new THREE.PlaneGeometry(s.w * IN, s.h * IN), mat, s.x * IN, s.y * IN, s.z * IN, 0, 0);
+    }
+  }
+
   // The exporter reads each mesh's world matrix, which is only filled in by a render or this.
   scene.updateMatrixWorld(true);
 
@@ -88,12 +99,12 @@ export async function buildUsdz(display, catalog) {
 }
 
 // Decodes a stored photo and shrinks it onto a canvas, which the exporter accepts as-is.
-function loadTexture(dataUrl) {
+function loadTexture(dataUrl, max = TEX_MAX) {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       try {
-        const s = Math.min(1, TEX_MAX / Math.max(img.width, img.height));
+        const s = Math.min(1, max / Math.max(img.width, img.height));
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(img.width * s));
         canvas.height = Math.max(1, Math.round(img.height * s));

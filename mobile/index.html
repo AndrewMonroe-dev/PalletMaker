@@ -73,6 +73,24 @@
 
   <!-- Build: rows, back row at the top, front row at the bottom -->
   <section id="viewBuild" hidden>
+    <!-- POS sign: stands centered on top of the display, at the back edge -->
+    <button id="btnAddPos" class="dashed wide">+ Add POS sign</button>
+    <div id="posCard" class="card pos-card" hidden>
+      <img id="posImg" alt="POS sign">
+      <div class="pos-body">
+        <div class="col-name">POS sign</div>
+        <div id="posDims" class="dim"></div>
+        <div class="pos-size">
+          <button id="btnPosMinus" aria-label="Narrower">&minus;</button>
+          <button id="btnPosFit" class="text-btn">Fit width</button>
+          <button id="btnPosPlus" aria-label="Wider">+</button>
+        </div>
+        <div class="pos-size">
+          <button id="btnPosReplace" class="text-btn">Replace</button>
+          <button id="btnPosRemove" class="text-btn danger">Remove</button>
+        </div>
+      </div>
+    </div>
     <div class="side-label">BACK</div>
     <button id="btnAddRow" class="dashed wide">+ Add row at back</button>
     <div id="rows"></div>
@@ -92,6 +110,7 @@
 </footer>
 
 <input type="file" id="fileCatalog" hidden>
+<input type="file" id="filePos" accept="image/png,image/*" hidden>
 
 <!-- Column sheet -->
 <div id="colSheet" class="sheet-backdrop" hidden>
