@@ -265,3 +265,4 @@ html:not(.no-splash):not(.logo-ready) .header-logo { visibility: hidden; animati
   width: 130px; padding: 10px 12px; border-radius: var(--radius); text-align: right;
   border: 1px solid var(--border); background: var(--panel-alt); font-size: 1rem;
 }
+.field input:disabled { opacity: 0.6; }

@@ -6,7 +6,7 @@
      catalog  -> { loadedAt, fileName, cases: [...], images: { key: dataUrl }, skipped }
      displays -> [ display, ... ]  (format documented in layout.js) */
 
-import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals, catalogRetail } from './layout.js';
+import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals, unitsPerCase, catalogUnitRetail } from './layout.js';
 
 // ---------- storage ----------
 
@@ -94,6 +94,7 @@ function buildCatalog(backup, fileName) {
       uw: Number(it.width), ud: Number(it.depth), uh: Number(it.height),
       // desktop item type money fields, for the Order screen: $ per real case, store margin %
       cost: Number(it.costPerCase) || 0,
+      upc: Number(it.unitsPerCase) > 0 ? Number(it.unitsPerCase) : null,
       margin: Number.isFinite(Number(it.marginPct)) ? Number(it.marginPct) : null,
       front: imgKey('f', sw && sw.image),
       side: imgKey('s', sw && sw.sideImage),
@@ -529,9 +530,16 @@ function openOrder() {
     return set.length === 1 ? set[0] : set.length ? 'varies' : 'none';
   };
   $('inCost').value = p.cost != null ? p.cost : '';
-  $('inRetail').value = p.retail != null ? p.retail : '';
+  $('inUnitRetail').value = p.unitRetail != null ? p.unitRetail : '';
   $('inCost').placeholder = hint(lines.map(l => l.c.cost));
-  $('inRetail').placeholder = hint(lines.map(l => catalogRetail(l.c)));
+  $('inUnitRetail').placeholder = hint(lines.map(l => catalogUnitRetail(l.c, unitsPerCase(l.c, current))));
+  // Bota: 3 units per case, baked in and not editable (Andrew 2026-11-27)
+  const bota = !!current.bota;
+  $('inUpc').disabled = bota;
+  $('upcNote').hidden = !bota;
+  $('inUpc').value = bota ? String(BOTA_UNITS) : (p.upc != null ? p.upc : '');
+  const upcs = [...new Set(lines.map(l => l.c.upc).filter(v => v > 0))];
+  $('inUpc').placeholder = upcs.length === 1 ? String(upcs[0]) : upcs.length ? 'varies' : 'none';
   renderOrderTotals();
   $('order').hidden = false;
   $('order').scrollTop = 0;
@@ -539,7 +547,7 @@ function openOrder() {
 
 function renderOrderTotals() {
   const lines = orderLines(current, casesById);
-  const t = orderTotals(lines, current.price);
+  const t = orderTotals(lines, current);
   const rows = [
     ['Total cases', String(t.cases)],
     ['Store cost', money(t.cost)],
@@ -550,12 +558,13 @@ function renderOrderTotals() {
   for (const [k, v] of rows) box.append(el('div', { class: 'k', text: k }), el('div', { class: 'v', text: v }));
   box.append(el('div', { class: 'k big', text: 'Store profit' }), el('div', { class: 'v big', text: money(t.profit) }));
   if (t.unpriced) {
-    const oldCatalog = lines.some(l => l.c.cost === undefined);
+    // catalogs loaded before the Order screen have no prices, before units per case have no upc
+    const oldCatalog = lines.some(l => l.c.cost === undefined || (!current.bota && l.c.upc === undefined));
     box.append(el('div', { class: 'warn', text: oldCatalog
-      ? 'Load your catalog again (Displays, Update catalog) to bring in the desktop prices, or type a cost per case below.'
-      : `${t.unpriced} SKU${t.unpriced === 1 ? ' has' : 's have'} no cost or retail price, left out of the money. Type them below or set them on the desktop.` }));
+      ? 'Load your catalog again (Displays, Update catalog) to bring in the desktop prices and units per case, or type them below.'
+      : `${t.unpriced} SKU${t.unpriced === 1 ? ' is' : 's are'} missing a cost, retail price or units per case, left out of the money. Type them below or set them on the desktop.` }));
   }
-  const own = current.price && (current.price.cost != null || current.price.retail != null);
+  const own = !!current.price;
   $('priceNote').textContent = own
     ? 'This display uses its own price. Blank boxes use the catalog.'
     : 'Using the catalog prices from the desktop. Type here to change them for this display only.';
@@ -566,10 +575,12 @@ function priceInput(key, id) {
   const raw = $(id).value.trim();
   const v = raw === '' ? null : Number(raw);
   if (v != null && !(v >= 0)) return; // half-typed or negative, wait for a real number
-  // { cost, retail } only: a margin typed before the switch to retail price is dropped here
+  if (key === 'upc' && v != null && !(v >= 1)) return; // a case holds at least 1 unit
+  // { cost, unitRetail, upc } only: margin or per-case retail typed in earlier versions is dropped
   const old = current.price || {};
-  current.price = { cost: old.cost != null ? old.cost : null, retail: old.retail != null ? old.retail : null, [key]: v };
-  if (current.price.cost == null && current.price.retail == null) current.price = null;
+  const keep = (k) => (old[k] != null ? old[k] : null);
+  current.price = { cost: keep('cost'), unitRetail: keep('unitRetail'), upc: keep('upc'), [key]: v };
+  if (current.price.cost == null && current.price.unitRetail == null && current.price.upc == null) current.price = null;
   touch();
   renderOrderTotals();
 }
@@ -590,7 +601,7 @@ async function handleAr() {
     // bottom of both the AR and Object views (Andrew 2026-11-27: total cases and store profit
     // there). Apple only shows the banner with a button, so the button is the profit and tapping
     // it does nothing. The banner comes from this link, a saved or sent .usdz has none.
-    const t = orderTotals(orderLines(current, casesById), current.price);
+    const t = orderTotals(orderLines(current, casesById), current);
     const q = (s) => encodeURIComponent(s);
     $('arLink').href = arUrl + '#allowsContentScaling=0' +
       '&checkoutTitle=' + q(`${t.cases} case${t.cases === 1 ? '' : 's'}`) +
@@ -669,7 +680,8 @@ function bind() {
   $('btnOrder').addEventListener('click', openOrder);
   $('btnOrderDone').addEventListener('click', () => { $('order').hidden = true; });
   $('inCost').addEventListener('input', () => priceInput('cost', 'inCost'));
-  $('inRetail').addEventListener('input', () => priceInput('retail', 'inRetail'));
+  $('inUnitRetail').addEventListener('input', () => priceInput('unitRetail', 'inUnitRetail'));
+  $('inUpc').addEventListener('input', () => priceInput('upc', 'inUpc'));
   $('btnPriceReset').addEventListener('click', () => {
     current.price = null;
     touch();

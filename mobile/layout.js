@@ -4,9 +4,9 @@
    Display format, phone only:
      { id, name, bota: true|false, rows: [ [ { caseId, count }, ... ], ... ],
        pos: null | { dataUrl, aspect, width },
-       price: null | { cost, retail },  (this display's own cost per case $ and store retail
-                                         price per case $, a null field falls back to the
-                                         catalog), updatedAt }
+       price: null | { cost, unitRetail, upc },  (this display's own cost per case $, store
+                                         retail price per unit $ and units per case, a null
+                                         field falls back to the catalog), updatedAt }
    rows[0] is the FRONT row. Each row is a left-to-right line of columns. Each column is one case
    stacked `count` high.
 
@@ -136,28 +136,40 @@ export function orderLines(display, casesById) {
   return [...byId.values()];
 }
 
-/* The catalog's store retail price for one case: the desktop's cost / (1 - margin) (cases.js,
-   itemTypes.js), margin capped at 99.99 % like there. Null when the desktop has no cost or margin.
-   typeof check because null >= 0 is true in JavaScript. */
-export function catalogRetail(c) {
-  if (!(c.cost > 0) || typeof c.margin !== 'number' || !(c.margin >= 0)) return null;
-  return c.cost / (1 - Math.min(c.margin, 99.99) / 100);
+/* Units in one case for the money (Andrew 2026-11-27). Bota on: always 3, baked in. Otherwise the
+   display's own number when typed, else the desktop item type's unitsPerCase. Null when unknown. */
+export function unitsPerCase(c, display) {
+  if (display.bota) return BOTA_UNITS;
+  const own = display.price && display.price.upc;
+  if (own > 0) return own;
+  return c.upc > 0 ? c.upc : null;
 }
 
-/* Money for the order. Cost per case and store retail price per case (Andrew 2026-11-27: retail
-   price instead of margin, per case) come from the display's own price when set (his option 2),
-   else from the catalog. The two fall back separately, so a deal cost keeps the catalog retail.
-   A line with no cost or no retail above $0 is left out of the money and counted in `unpriced`. */
-export function orderTotals(lines, price) {
-  const p = price || {};
+/* The catalog's store retail price for one unit: the desktop's cost / (1 - margin) per case
+   (cases.js, itemTypes.js, margin capped at 99.99 % like there), split over the units in a case.
+   So with no typed prices the retail per case always equals the desktop's, whatever the units.
+   Null when the desktop has no cost or margin. typeof check because null >= 0 is true in JS. */
+export function catalogUnitRetail(c, upc) {
+  if (!(c.cost > 0) || typeof c.margin !== 'number' || !(c.margin >= 0) || !(upc > 0)) return null;
+  return c.cost / (1 - Math.min(c.margin, 99.99) / 100) / upc;
+}
+
+/* Money for the order. Cost per case, store retail price per UNIT and units per case (Andrew
+   2026-11-27: retail is the shelf price of one unit) come from the display's own price when set
+   (his option 2), else from the catalog. Each falls back on its own, so a deal cost keeps the
+   catalog retail. Retail per case = retail per unit x units per case. A line missing any of the
+   three is left out of the money and counted in `unpriced`. */
+export function orderTotals(lines, display) {
+  const p = display.price || {};
   let cases = 0, cost = 0, retail = 0, unpriced = 0;
   for (const { c, cases: n } of lines) {
     cases += n;
     const each = p.cost != null ? p.cost : c.cost;
-    const shelf = p.retail != null ? p.retail : catalogRetail(c);
-    if (!(each > 0) || !(shelf > 0)) { unpriced++; continue; }
+    const upc = unitsPerCase(c, display);
+    const unit = p.unitRetail != null ? p.unitRetail : catalogUnitRetail(c, upc);
+    if (!(each > 0) || !(upc > 0) || !(unit > 0)) { unpriced++; continue; }
     cost += n * each;
-    retail += n * shelf;
+    retail += n * unit * upc;
   }
   return { cases, cost, retail, profit: retail - cost, unpriced };
 }
