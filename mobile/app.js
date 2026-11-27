@@ -13,36 +13,61 @@ import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLine
 const DB_NAME = 'palletmaker-mobile';
 let dbPromise = null;
 
+/* One open connection, reused. Safari can close it on its own (seen in WebKit testing
+   2026-11-27: "The database connection is closing", and every save after it failed). So the
+   connection forgets itself when it closes, and each read or write that fails is tried once
+   more on a fresh connection before the error reaches the screen. */
 function db() {
   if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
+    const p = new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => req.result.createObjectStore('kv');
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const d = req.result;
+        const forget = () => { if (dbPromise === p) dbPromise = null; };
+        d.onclose = forget;
+        d.onversionchange = () => { d.close(); forget(); };
+        resolve(d);
+      };
+      req.onerror = () => { if (dbPromise === p) dbPromise = null; reject(req.error); };
     });
+    dbPromise = p;
   }
   return dbPromise;
 }
 
-async function kvGet(key) {
-  const d = await db();
+function dropDb() {
+  const p = dbPromise;
+  dbPromise = null;
+  if (p) p.then(d => { try { d.close(); } catch (e) { /* already closed */ } }, () => {});
+}
+
+// Runs one request on the kv store and resolves with its result once the transaction completes.
+function runTx(d, mode, makeRequest) {
   return new Promise((resolve, reject) => {
-    const req = d.transaction('kv').objectStore('kv').get(key);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    const tx = d.transaction('kv', mode); // throws if the connection is closing, which rejects
+    const req = makeRequest(tx.objectStore('kv'));
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = () => reject(tx.error || req.error);
+    tx.onabort = () => reject(tx.error || new Error('Save was cancelled by the browser.'));
   });
 }
 
-async function kvSet(key, value) {
-  const d = await db();
-  return new Promise((resolve, reject) => {
-    const tx = d.transaction('kv', 'readwrite');
-    tx.objectStore('kv').put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  });
+async function withStore(mode, makeRequest) {
+  try {
+    return await runTx(await db(), mode, makeRequest);
+  } catch (e) {
+    dropDb(); // second and last try, on a new connection
+    return runTx(await db(), mode, makeRequest);
+  }
+}
+
+function kvGet(key) {
+  return withStore('readonly', store => store.get(key));
+}
+
+function kvSet(key, value) {
+  return withStore('readwrite', store => store.put(value, key)).then(() => {});
 }
 
 // ---------- state ----------
