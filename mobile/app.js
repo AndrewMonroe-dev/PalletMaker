@@ -1,0 +1,516 @@
+/* PalletMaker phone version. Builds simple displays (rows of stacked case columns) from the
+   desktop catalog and opens them in iPhone AR. Desktop PalletMaker is untouched by this folder.
+
+   Storage is IndexedDB, not localStorage: the catalog carries every case photo and would blow
+   through localStorage's ~5 MB cap (the same cap that bit the desktop app). Two keys:
+     catalog  -> { loadedAt, fileName, cases: [...], images: { key: dataUrl }, skipped }
+     displays -> [ display, ... ]  (format documented in layout.js) */
+
+import { layoutDisplay, displayWarnings, fmtIn } from './layout.js';
+
+// ---------- storage ----------
+
+const DB_NAME = 'palletmaker-mobile';
+let dbPromise = null;
+
+function db() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('kv');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbPromise;
+}
+
+async function kvGet(key) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const req = d.transaction('kv').objectStore('kv').get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function kvSet(key, value) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const tx = d.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+// ---------- state ----------
+
+let catalog = null;
+let casesById = new Map();
+let displays = [];
+let current = null;      // the display open on the build screen
+let colEdit = null;      // { r, i } column open in the sheet
+let pickerMode = null;   // { type: 'add', r } or { type: 'swap', r, i }
+let lastCount = 4;       // height a new column starts at
+let arUrl = null;
+let arFile = null;
+
+const $ = (id) => document.getElementById(id);
+
+// ---------- catalog import (desktop Backup All file) ----------
+
+// Same size math as the desktop viewer3d.js getItemFootprint / getItemHeight:
+// a case is cols x width wide, layers x depth deep, rows x height tall.
+function buildCatalog(backup, fileName) {
+  const itById = new Map(backup.itemTypes.map(it => [it.id, it]));
+  const cases = [];
+  const images = {};
+  let skipped = 0;
+
+  for (const c of backup.cases) {
+    const it = itById.get(c.itemTypeId);
+    const palette = (it && Array.isArray(it.palette)) ? it.palette : [];
+    const sw = palette.find(s => s.id === c.swatchId) || palette[0] || null;
+    const w = Number(c.cols) * Number(it && it.width);
+    const d = Number(c.layers) * Number(it && it.depth);
+    const h = Number(c.rows) * Number(it && it.height);
+    if (!it || !(w > 0) || !(d > 0) || !(h > 0)) { skipped++; continue; }
+
+    const imgKey = (face, url) => {
+      if (!url || !sw) return null;
+      const key = sw.id + '.' + face; // swatches are shared between cases, keep one copy each
+      images[key] = url;
+      return key;
+    };
+
+    cases.push({
+      id: c.id,
+      name: (c.name || it.name || 'Case').trim(),
+      sub: `${it.name || ''}${it.name ? ', ' : ''}${c.rows}x${c.cols}x${c.layers}`,
+      w, d, h,
+      front: imgKey('f', sw && sw.image),
+      side: imgKey('s', sw && sw.sideImage),
+      back: imgKey('b', sw && sw.backImage),
+      color: (sw && ((sw.image && sw.avgColor) || sw.color)) || '#888888'
+    });
+  }
+
+  cases.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  return { loadedAt: new Date().toISOString(), fileName, cases, images, skipped };
+}
+
+function setCatalog(cat) {
+  catalog = cat;
+  casesById = new Map(cat ? cat.cases.map(c => [c.id, c]) : []);
+}
+
+async function handleCatalogFile(file) {
+  busy('Reading catalog...');
+  try {
+    const text = await file.text();
+    let backup;
+    try { backup = JSON.parse(text); } catch (e) {
+      throw new Error('That file is not a PalletMaker backup (it could not be read as JSON).');
+    }
+    if (!backup || !Array.isArray(backup.itemTypes) || !Array.isArray(backup.cases)) {
+      throw new Error('That file is not a PalletMaker Backup All file.');
+    }
+    const cat = buildCatalog(backup, file.name);
+    if (!cat.cases.length) {
+      throw new Error('That backup has no usable cases. Set up cases on the desktop first, then send a new Backup All file.');
+    }
+    await kvSet('catalog', cat);
+    setCatalog(cat);
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    renderHome();
+    toast(`Catalog loaded: ${cat.cases.length} case${cat.cases.length === 1 ? '' : 's'}` +
+      (cat.skipped ? `. ${cat.skipped} skipped (missing item type or size).` : '.'));
+  } catch (e) {
+    toast(e.message || String(e), 6000);
+  } finally {
+    busy(null);
+  }
+}
+
+// ---------- displays ----------
+
+function saveDisplays() {
+  kvSet('displays', displays).catch(e => toast('Could not save: ' + (e && e.message ? e.message : e), 6000));
+}
+
+function touch() {
+  current.updatedAt = new Date().toISOString();
+  saveDisplays();
+}
+
+function uid() {
+  return 'd_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+function newDisplay() {
+  let n = displays.length + 1;
+  while (displays.some(d => d.name === `Display ${n}`)) n++;
+  const d = { id: uid(), name: `Display ${n}`, rows: [[]], updatedAt: new Date().toISOString() };
+  displays.unshift(d);
+  saveDisplays();
+  openBuild(d);
+}
+
+function summary(d) {
+  const lay = layoutDisplay(d, casesById);
+  const cols = d.rows.reduce((s, r) => s + r.length, 0);
+  return `${d.rows.length} row${d.rows.length === 1 ? '' : 's'}, ${cols} column${cols === 1 ? '' : 's'}, ${lay.caseCount} case${lay.caseCount === 1 ? '' : 's'}`;
+}
+
+// ---------- rendering helpers ----------
+
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const c of children) if (c) e.append(c);
+  return e;
+}
+
+function photo(c) {
+  const url = c && c.front && catalog.images[c.front];
+  const img = el('img', { class: 'ph', alt: '', loading: 'lazy', decoding: 'async' });
+  if (url) img.src = url;
+  else if (c) img.style.background = c.color;
+  return img;
+}
+
+let toastTimer = null;
+function toast(msg, ms = 3500) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+function busy(text) {
+  $('busy').hidden = !text;
+  if (text) $('busyText').textContent = text;
+}
+
+// ---------- home ----------
+
+function isStandalone() {
+  return navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+}
+
+function hintDismissed() {
+  try { return localStorage.getItem('pm_mobile_hint') === '1'; } catch (e) { return false; }
+}
+
+function renderHome() {
+  $('title').textContent = 'PalletMaker';
+  $('btnBack').hidden = true;
+  $('btnRename').hidden = true;
+  $('viewBuild').hidden = true;
+  $('buildBar').hidden = true;
+  $('viewHome').hidden = false;
+
+  $('installHint').hidden = isStandalone() || hintDismissed();
+  $('noCatalog').hidden = !!catalog;
+  $('hasCatalog').hidden = !catalog;
+  if (!catalog) return;
+
+  const when = new Date(catalog.loadedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  $('catalogSummary').textContent = `${catalog.cases.length} cases, loaded ${when}`;
+
+  const list = $('displayList');
+  list.replaceChildren();
+  $('noDisplays').hidden = displays.length > 0;
+  for (const d of displays) {
+    list.append(el('li', {},
+      el('button', { class: 'open', onclick: () => openBuild(d) },
+        el('b', { text: d.name }), el('span', { text: summary(d) })),
+      el('button', { class: 'mini', text: 'Copy', onclick: () => copyDisplay(d) }),
+      el('button', { class: 'mini danger', text: 'Delete', onclick: () => deleteDisplay(d) })
+    ));
+  }
+}
+
+function copyDisplay(d) {
+  const c = JSON.parse(JSON.stringify(d));
+  c.id = uid();
+  c.name = d.name + ' copy';
+  c.updatedAt = new Date().toISOString();
+  displays.splice(displays.indexOf(d) + 1, 0, c);
+  saveDisplays();
+  renderHome();
+}
+
+function deleteDisplay(d) {
+  if (!confirm(`Delete "${d.name}"? This cannot be undone.`)) return;
+  displays = displays.filter(x => x !== d);
+  saveDisplays();
+  renderHome();
+}
+
+// ---------- build ----------
+
+function openBuild(d) {
+  current = d;
+  $('viewHome').hidden = true;
+  $('viewBuild').hidden = false;
+  $('buildBar').hidden = false;
+  $('btnBack').hidden = false;
+  $('btnRename').hidden = false;
+  renderBuild();
+  window.scrollTo(0, document.body.scrollHeight); // front row sits at the bottom
+}
+
+function renderBuild() {
+  $('title').textContent = current.name;
+  const rowsEl = $('rows');
+  rowsEl.replaceChildren();
+
+  // back row first (top of screen), front row last (bottom), like looking down from behind the viewer
+  for (let r = current.rows.length - 1; r >= 0; r--) {
+    const row = current.rows[r];
+    const cols = el('div', { class: 'cols' });
+    row.forEach((col, i) => {
+      const c = casesById.get(col.caseId);
+      const tile = el('button', { class: 'col-tile' + (c ? '' : ' missing'), onclick: () => openCol(r, i) });
+      if (c) tile.append(photo(c), el('div', { class: 'nm', text: c.name }));
+      else tile.append(el('div', { class: 'ph', text: 'Not in catalog' }), el('div', { class: 'nm', text: 'Tap to swap' }));
+      tile.append(el('span', { class: 'ct', text: '×' + col.count }));
+      cols.append(tile);
+    });
+    cols.append(el('button', { class: 'add-tile', text: '+', 'aria-label': 'Add a column', onclick: () => openPicker({ type: 'add', r }) }));
+
+    const label = el('div', { class: 'label', text: `Row ${r + 1}` });
+    if (r === 0) label.append(el('small', { text: 'front' }));
+    const back = el('button', { text: '▲ Back', onclick: () => moveRow(r, 1) });
+    const fwd = el('button', { text: '▼ Front', onclick: () => moveRow(r, -1) });
+    back.disabled = r === current.rows.length - 1;
+    fwd.disabled = r === 0;
+    const del = el('button', { class: 'danger', text: '✕', 'aria-label': 'Remove row', onclick: () => removeRow(r) });
+
+    rowsEl.append(el('div', { class: 'row-card' }, el('div', { class: 'row-head' }, label, back, fwd, del), cols));
+  }
+
+  const lay = layoutDisplay(current, casesById);
+  $('sizeText').textContent = lay.boxes.length
+    ? `${fmtIn(lay.width)} W × ${fmtIn(lay.depth)} D × ${fmtIn(lay.height)} H in\n${lay.caseCount} case${lay.caseCount === 1 ? '' : 's'}`
+    : 'Tap + to add cases';
+  $('sizeText').style.whiteSpace = 'pre-line';
+  $('btnAr').disabled = !lay.boxes.length;
+
+  const warn = $('warnings');
+  warn.replaceChildren(...displayWarnings(lay).map(t => el('div', { class: 'warn', text: t })));
+}
+
+function moveRow(r, dir) {
+  const to = r + dir;
+  if (to < 0 || to >= current.rows.length) return;
+  [current.rows[r], current.rows[to]] = [current.rows[to], current.rows[r]];
+  touch();
+  renderBuild();
+}
+
+function removeRow(r) {
+  if (current.rows[r].length && !confirm(`Remove row ${r + 1} and its ${current.rows[r].length} column(s)?`)) return;
+  current.rows.splice(r, 1);
+  if (!current.rows.length) current.rows.push([]);
+  touch();
+  renderBuild();
+}
+
+// ---------- column sheet ----------
+
+function openCol(r, i) {
+  colEdit = { r, i };
+  renderCol();
+  $('colSheet').hidden = false;
+}
+
+function renderCol() {
+  const row = current.rows[colEdit.r];
+  const col = row[colEdit.i];
+  const c = casesById.get(col.caseId);
+  const img = $('colImg');
+  const url = c && c.front && catalog.images[c.front];
+  img.removeAttribute('src');
+  img.style.background = c ? c.color : '#3a1d1d';
+  if (url) img.src = url;
+  $('colName').textContent = c ? c.name : 'Case not in catalog';
+  $('colDims').textContent = c
+    ? `${fmtIn(c.w)} W × ${fmtIn(c.d)} D × ${fmtIn(c.h)} H in per case`
+    : 'It was removed on the desktop. Swap it or remove it.';
+  $('colCount').textContent = col.count;
+  $('btnMinus').disabled = col.count <= 1;
+  $('btnPlus').disabled = col.count >= 40;
+  $('btnMoveLeft').disabled = colEdit.i === 0;
+  $('btnMoveRight').disabled = colEdit.i === row.length - 1;
+}
+
+function closeCol() {
+  $('colSheet').hidden = true;
+  colEdit = null;
+}
+
+function changeCount(delta) {
+  const col = current.rows[colEdit.r][colEdit.i];
+  col.count = Math.max(1, Math.min(40, col.count + delta));
+  lastCount = col.count;
+  touch();
+  renderCol();
+  renderBuild();
+}
+
+function moveCol(dir) {
+  const row = current.rows[colEdit.r];
+  const to = colEdit.i + dir;
+  if (to < 0 || to >= row.length) return;
+  [row[colEdit.i], row[to]] = [row[to], row[colEdit.i]];
+  colEdit.i = to;
+  touch();
+  renderCol();
+  renderBuild();
+}
+
+function removeCol() {
+  current.rows[colEdit.r].splice(colEdit.i, 1);
+  touch();
+  closeCol();
+  renderBuild();
+}
+
+// ---------- case picker ----------
+
+function openPicker(mode) {
+  pickerMode = mode;
+  $('pickerSearch').value = '';
+  renderPicker();
+  $('picker').hidden = false;
+  $('picker').scrollTop = 0;
+}
+
+function renderPicker() {
+  const q = $('pickerSearch').value.trim().toLowerCase();
+  const grid = $('pickerGrid');
+  grid.replaceChildren();
+  const hits = catalog.cases.filter(c => !q || (c.name + ' ' + c.sub).toLowerCase().includes(q));
+  for (const c of hits) {
+    grid.append(el('button', { class: 'pick-tile', onclick: () => pick(c) },
+      photo(c), el('div', { class: 'nm', text: c.name }), el('div', { class: 'sb', text: c.sub })));
+  }
+  if (!hits.length) grid.append(el('p', { class: 'dim', text: 'No cases match.' }));
+}
+
+function pick(c) {
+  if (pickerMode.type === 'add') {
+    current.rows[pickerMode.r].push({ caseId: c.id, count: lastCount });
+  } else {
+    current.rows[pickerMode.r][pickerMode.i].caseId = c.id;
+  }
+  touch();
+  $('picker').hidden = true;
+  if (pickerMode.type === 'swap') renderCol();
+  pickerMode = null;
+  renderBuild();
+}
+
+// ---------- AR ----------
+
+async function handleAr() {
+  busy('Building AR...');
+  try {
+    const { buildUsdz } = await import('./ar.js');
+    const blob = await buildUsdz(current, catalog);
+    if (arUrl) URL.revokeObjectURL(arUrl);
+    arUrl = URL.createObjectURL(blob);
+    const safe = current.name.replace(/[^\w\- ]+/g, '').trim() || 'display';
+    arFile = new File([blob], safe + '.usdz', { type: 'model/vnd.usdz+zip' });
+    // allowsContentScaling=0 locks Quick Look to real-world size (no pinch to resize)
+    $('arLink').href = arUrl + '#allowsContentScaling=0';
+    $('arSheet').hidden = false;
+  } catch (e) {
+    console.error(e);
+    toast('Could not build AR: ' + (e && e.message ? e.message : e), 6000);
+  } finally {
+    busy(null);
+  }
+}
+
+async function shareAr() {
+  if (!arFile) return;
+  if (navigator.canShare && navigator.canShare({ files: [arFile] })) {
+    try { await navigator.share({ files: [arFile], title: current.name }); } catch (e) { /* user cancelled */ }
+  } else {
+    toast('Sharing files is not available in this browser.');
+  }
+}
+
+// ---------- wiring ----------
+
+function bind() {
+  document.querySelectorAll('[data-action="load-catalog"]').forEach(b =>
+    b.addEventListener('click', () => $('fileCatalog').click()));
+  $('fileCatalog').addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) handleCatalogFile(f);
+  });
+  $('btnHideHint').addEventListener('click', () => {
+    try { localStorage.setItem('pm_mobile_hint', '1'); } catch (e) { /* private mode */ }
+    $('installHint').hidden = true;
+  });
+
+  $('btnNewDisplay').addEventListener('click', newDisplay);
+  $('btnBack').addEventListener('click', () => { current = null; renderHome(); window.scrollTo(0, 0); });
+  $('btnRename').addEventListener('click', () => {
+    const name = prompt('Display name', current.name);
+    if (name && name.trim()) { current.name = name.trim(); touch(); renderBuild(); }
+  });
+  $('btnAddRow').addEventListener('click', () => {
+    current.rows.push([]);
+    touch();
+    renderBuild();
+    window.scrollTo(0, 0);
+  });
+  $('btnAr').addEventListener('click', handleAr);
+
+  $('btnMinus').addEventListener('click', () => changeCount(-1));
+  $('btnPlus').addEventListener('click', () => changeCount(1));
+  $('btnMoveLeft').addEventListener('click', () => moveCol(-1));
+  $('btnMoveRight').addEventListener('click', () => moveCol(1));
+  $('btnSwap').addEventListener('click', () => openPicker({ type: 'swap', r: colEdit.r, i: colEdit.i }));
+  $('btnRemoveCol').addEventListener('click', removeCol);
+  $('btnColDone').addEventListener('click', closeCol);
+  $('colSheet').addEventListener('click', (e) => { if (e.target === $('colSheet')) closeCol(); });
+
+  $('btnPickerCancel').addEventListener('click', () => { $('picker').hidden = true; pickerMode = null; });
+  $('pickerSearch').addEventListener('input', renderPicker);
+
+  $('toast').addEventListener('click', () => { $('toast').hidden = true; });
+  $('btnShareAr').addEventListener('click', shareAr);
+  $('btnArClose').addEventListener('click', () => { $('arSheet').hidden = true; });
+  $('arSheet').addEventListener('click', (e) => { if (e.target === $('arSheet')) $('arSheet').hidden = true; });
+}
+
+async function start() {
+  bind();
+  try {
+    setCatalog((await kvGet('catalog')) || null);
+    displays = (await kvGet('displays')) || [];
+  } catch (e) {
+    toast('This browser blocked saved data. Nothing will be kept. ' + (e && e.message ? e.message : ''), 8000);
+  }
+  renderHome();
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+}
+
+start();

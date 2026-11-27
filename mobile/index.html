@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PalletMaker</title>
+<meta name="theme-color" content="#14161a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PalletMaker">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<!-- The phone version bundles its own copy of three.js 0.160 (vendor/) so it works with no
+     signal once it has been opened one time. Same version the desktop AR export uses. -->
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/build/three.module.js" } }
+</script>
+</head>
+<body>
+
+<header class="bar top">
+  <button id="btnBack" class="icon-btn" hidden aria-label="Back to displays">&#8249; Displays</button>
+  <h1 id="title">PalletMaker</h1>
+  <button id="btnRename" class="icon-btn" hidden>Rename</button>
+</header>
+
+<main>
+  <!-- Home: catalog status and the list of saved displays -->
+  <section id="viewHome">
+    <div id="installHint" class="card hint" hidden>
+      <strong>Add this to your Home Screen</strong>
+      <p>Tap the Share button in Safari, then <b>Add to Home Screen</b>. Open it from that icon from now on. Safari can erase saved website data after about a week without a visit, and Home Screen apps are kept.</p>
+      <button id="btnHideHint" class="text-btn">Got it</button>
+    </div>
+
+    <div id="noCatalog" class="card" hidden>
+      <h2>Load your catalog</h2>
+      <ol class="steps">
+        <li>On the computer, click <b>Backup All</b> in PalletMaker and email the file to yourself.</li>
+        <li>On this phone, open the email, tap the attachment, tap Share, then <b>Save to Files</b>.</li>
+        <li>Tap the button below and pick that file.</li>
+      </ol>
+      <button class="primary wide" data-action="load-catalog">Load catalog</button>
+    </div>
+
+    <div id="hasCatalog" hidden>
+      <button id="btnNewDisplay" class="primary wide">+ New display</button>
+      <ul id="displayList" class="display-list"></ul>
+      <p id="noDisplays" class="dim center" hidden>No displays yet.</p>
+      <div class="card catalog-info">
+        <div id="catalogSummary" class="dim"></div>
+        <button class="text-btn" data-action="load-catalog">Update catalog</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Build: rows, back row at the top, front row at the bottom -->
+  <section id="viewBuild" hidden>
+    <div class="side-label">BACK</div>
+    <button id="btnAddRow" class="dashed wide">+ Add row at back</button>
+    <div id="rows"></div>
+    <div class="side-label">FRONT</div>
+    <div id="warnings"></div>
+  </section>
+</main>
+
+<footer id="buildBar" class="bar bottom" hidden>
+  <div id="sizeText" class="size-text"></div>
+  <button id="btnAr" class="primary">AR</button>
+</footer>
+
+<input type="file" id="fileCatalog" hidden>
+
+<!-- Column sheet -->
+<div id="colSheet" class="sheet-backdrop" hidden>
+  <div class="sheet">
+    <div class="col-head">
+      <img id="colImg" alt="">
+      <div>
+        <div id="colName" class="col-name"></div>
+        <div id="colDims" class="dim"></div>
+      </div>
+    </div>
+    <div class="stepper">
+      <button id="btnMinus" aria-label="One less case">&minus;</button>
+      <div><span id="colCount">1</span><small>cases high</small></div>
+      <button id="btnPlus" aria-label="One more case">+</button>
+    </div>
+    <div class="sheet-row">
+      <button id="btnMoveLeft">&#9664; Move left</button>
+      <button id="btnMoveRight">Move right &#9654;</button>
+    </div>
+    <div class="sheet-row">
+      <button id="btnSwap">Swap case</button>
+      <button id="btnRemoveCol" class="danger">Remove</button>
+    </div>
+    <button id="btnColDone" class="primary wide">Done</button>
+  </div>
+</div>
+
+<!-- Case picker -->
+<div id="picker" class="picker" hidden>
+  <div class="bar top">
+    <button id="btnPickerCancel" class="icon-btn">Cancel</button>
+    <h1>Pick a case</h1>
+    <span class="icon-btn-spacer"></span>
+  </div>
+  <div class="picker-search"><input id="pickerSearch" type="search" placeholder="Search" autocomplete="off"></div>
+  <div id="pickerGrid" class="picker-grid"></div>
+</div>
+
+<!-- AR ready sheet -->
+<div id="arSheet" class="sheet-backdrop" hidden>
+  <div class="sheet">
+    <h2>Ready</h2>
+    <p class="dim">Point the camera at the floor. Use the AR and Object switch at the top of the viewer. Size is locked to real life.</p>
+    <!-- Safari opens Quick Look only from an <a rel="ar"> whose first child is an <img>. -->
+    <a id="arLink" rel="ar" class="primary wide ar-link" href="#"><img src="icon-180.png" alt=""><span>Open in AR</span></a>
+    <button id="btnShareAr" class="wide">Save or send the AR file</button>
+    <button id="btnArClose" class="text-btn wide">Close</button>
+  </div>
+</div>
+
+<div id="busy" class="busy" hidden><div><div class="spinner"></div><div id="busyText">Working...</div></div></div>
+<div id="toast" class="toast" hidden></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
