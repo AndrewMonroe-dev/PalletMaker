@@ -118,13 +118,17 @@ export async function buildScene(display, catalog, { totals = false, cache = nul
     addFace(plane(w, d), flat, x, y + h / 2, z, -Math.PI / 2, 0);     // top
   }
 
-  // POS sign: one upright face, transparent where the PNG is (same material as the desktop's
-  // image panels). Shrunk to 1024 px, not 512, because a sign has text that has to stay readable.
+  // POS sign: one upright face, see-through where the PNG is clear. Shrunk to 1024 px, not 512,
+  // because a sign has text that has to stay readable.
+  // Cut-out (alphaTest), not blended (transparent): with `transparent` the exporter writes the
+  // opacity link plus a fixed opacity of 1, and Quick Look showed the clear parts as a dark grey box
+  // (Andrew 2026-11-28). alphaTest also writes opacityThreshold, which Quick Look honours: under half
+  // solid is cut away, the rest is drawn solid.
   if (lay.sign) {
     const s = lay.sign;
     const tex = await loadTexture(display.pos.dataUrl, 1024);
     if (tex) {
-      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, transparent: true, roughness: 0.85, metalness: 0 });
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, alphaTest: 0.5, roughness: 0.85, metalness: 0 });
       addFace(new THREE.PlaneGeometry(s.w * IN, s.h * IN), mat, s.x * IN, s.y * IN, s.z * IN, 0, 0);
     }
   }
