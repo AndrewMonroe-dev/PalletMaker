@@ -1,4 +1,5 @@
-/* Builds the iPhone AR file (.usdz) for one display. Loaded only when the AR button is tapped.
+/* Builds the iPhone AR file (.usdz) for one display, and the same 3D model for the pictures on the
+   Displays screen (buildScene, used by thumb.js).
 
    Same library and exporter setting as the desktop's View in AR (three.js 0.160 USDZExporter
    with quickLookCompatible, see the desktop index.html for why 0.128 failed on a real iPhone),
@@ -40,13 +41,26 @@ const EDGE_PX_PER_IN = 24; // canvas resolution, lowered for big faces to stay w
 const EDGE_MAX_PX = 512;
 
 export async function buildUsdz(display, catalog) {
-  const casesById = new Map(catalog.cases.map(c => [c.id, c]));
-  const lay = layoutDisplay(display, casesById);
+  const { scene, lay } = await buildScene(display, catalog, { totals: true });
   if (!lay.boxes.length) throw new Error('This display has no cases in it yet.');
 
-  const textures = new Map();  // image key -> Promise<Texture|null>
-  const materials = new Map(); // key -> Material
-  const geometries = new Map(); // "w x h" in metres -> PlaneGeometry
+  // The exporter reads each mesh's world matrix, which is only filled in by a render or this.
+  scene.updateMatrixWorld(true);
+
+  const data = await new USDZExporter().parse(scene, { quickLookCompatible: true });
+  return new Blob([data], { type: 'model/vnd.usdz+zip' });
+}
+
+/* The display as a three.js scene in metres, shared by the AR file and the 3D pictures on the
+   Displays screen (thumb.js). `totals` adds the totals sign (AR only). `cache` lets the pictures
+   reuse photos, materials and shapes across displays: { textures, materials, geometries } Maps. */
+export async function buildScene(display, catalog, { totals = false, cache = null } = {}) {
+  const casesById = new Map(catalog.cases.map(c => [c.id, c]));
+  const lay = layoutDisplay(display, casesById);
+
+  const textures = cache ? cache.textures : new Map();     // image key -> Promise<Texture|null>
+  const materials = cache ? cache.materials : new Map();   // key -> Material
+  const geometries = cache ? cache.geometries : new Map(); // "w x h" in metres -> PlaneGeometry
 
   function texture(key) {
     if (!key || !catalog.images[key]) return Promise.resolve(null);
@@ -116,7 +130,7 @@ export async function buildUsdz(display, catalog) {
   }
 
   // Totals sign, see SIGN_* above. Bottom edge on the floor, top edge SIGN_GAP in front of the display.
-  {
+  if (totals && lay.boxes.length) {
     const t = orderTotals(orderLines(display, casesById), display);
     const w = Math.max(SIGN_MIN_W, lay.width);
     const tex = totalsTexture(t, w);
@@ -128,11 +142,7 @@ export async function buildUsdz(display, catalog) {
     addFace(new THREE.PlaneGeometry(w * IN, SIGN_H * IN), mat, 0, y * IN, z * IN, -SIGN_LEAN, 0);
   }
 
-  // The exporter reads each mesh's world matrix, which is only filled in by a render or this.
-  scene.updateMatrixWorld(true);
-
-  const data = await new USDZExporter().parse(scene, { quickLookCompatible: true });
-  return new Blob([data], { type: 'model/vnd.usdz+zip' });
+  return { scene, lay };
 }
 
 // Decodes a stored photo and shrinks it onto a canvas, which the exporter accepts as-is.
