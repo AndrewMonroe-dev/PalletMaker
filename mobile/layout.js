@@ -6,7 +6,8 @@
        pos: null | { dataUrl, aspect, width },
        price: null | { unitCost, unitRetail, upc },  (this display's own unit cost $, store
                                          price per unit $ and units per case, a null field
-                                         falls back to the catalog), updatedAt }
+                                         falls back to the catalog, store price to $19.99),
+                                         updatedAt }
    rows[0] is the FRONT row. Each row is a left-to-right line of columns. Each column is one case
    stacked `count` high.
 
@@ -145,14 +146,10 @@ export function unitsPerCase(c, display) {
   return c.upc > 0 ? c.upc : null;
 }
 
-/* The catalog's store retail price for one unit: the desktop's cost / (1 - margin) per case
-   (cases.js, itemTypes.js, margin capped at 99.99 % like there), split over the units in a case.
-   So with no typed prices the retail per case always equals the desktop's, whatever the units.
-   Null when the desktop has no cost or margin. typeof check because null >= 0 is true in JS. */
-export function catalogUnitRetail(c, upc) {
-  if (!(c.cost > 0) || typeof c.margin !== 'number' || !(c.margin >= 0) || !(upc > 0)) return null;
-  return c.cost / (1 - Math.min(c.margin, 99.99) / 100) / upc;
-}
+/* Store price per unit when the display has none typed (Andrew 2026-11-28): $19.99, shown as the
+   box's hint and used in the money, so what the box shows is what is counted. Replaced the
+   desktop's cost / (1 - margin), which gave $21.43 for Bota. */
+export const DEFAULT_UNIT_RETAIL = 19.99;
 
 /* The catalog's unit cost: the desktop's cost per case split over the units in a case
    (Bota $45 / 3 = $15). Null when the desktop has no cost. */
@@ -162,8 +159,8 @@ export function catalogUnitCost(c, upc) {
 
 /* Money for the order, all per unit (Andrew 2026-11-27): unit cost (what the store pays for one
    unit), store price per unit (what it charges for one) and units per case come from the
-   display's own price when set (his option 2), else from the catalog. Each falls back on its
-   own, so a typed unit cost keeps the catalog store price. Per case = per unit x units per case,
+   display's own price when set (his option 2), else unit cost and units per case from the
+   catalog and store price DEFAULT_UNIT_RETAIL. Each falls back on its own. Per case = per unit x units per case,
    so profit per case = (store price - unit cost) x units. A line missing any of the three is
    left out of the money and counted in `unpriced`. */
 export function orderTotals(lines, display) {
@@ -173,7 +170,7 @@ export function orderTotals(lines, display) {
     cases += n;
     const upc = unitsPerCase(c, display);
     const unitCost = p.unitCost != null ? p.unitCost : catalogUnitCost(c, upc);
-    const unit = p.unitRetail != null ? p.unitRetail : catalogUnitRetail(c, upc);
+    const unit = p.unitRetail != null ? p.unitRetail : DEFAULT_UNIT_RETAIL;
     if (!(unitCost > 0) || !(upc > 0) || !(unit > 0)) { unpriced++; continue; }
     cost += n * unitCost * upc;
     retail += n * unit * upc;

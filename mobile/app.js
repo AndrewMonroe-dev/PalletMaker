@@ -6,7 +6,7 @@
      catalog  -> { loadedAt, fileName, cases: [...], images: { key: dataUrl }, skipped }
      displays -> [ display, ... ]  (format documented in layout.js) */
 
-import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals, unitsPerCase, catalogUnitRetail, catalogUnitCost } from './layout.js';
+import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals, unitsPerCase, catalogUnitCost, DEFAULT_UNIT_RETAIL } from './layout.js';
 
 // ---------- storage ----------
 
@@ -117,10 +117,10 @@ function buildCatalog(backup, fileName) {
       w, d, h,
       // one unit's own size, used for the open units on top when the Bota switch is on
       uw: Number(it.width), ud: Number(it.depth), uh: Number(it.height),
-      // desktop item type money fields, for the Order screen: $ per real case, store margin %
+      // desktop item type money fields, for the Order screen: $ per real case, units in a case
+      // (the desktop's margin is not used, the phone's store price defaults to $19.99)
       cost: Number(it.costPerCase) || 0,
       upc: Number(it.unitsPerCase) > 0 ? Number(it.unitsPerCase) : null,
-      margin: Number.isFinite(Number(it.marginPct)) ? Number(it.marginPct) : null,
       front: imgKey('f', sw && sw.image),
       side: imgKey('s', sw && sw.sideImage),
       back: imgKey('b', sw && sw.backImage),
@@ -557,7 +557,7 @@ function openOrder() {
   $('inUnitCost').value = p.unitCost != null ? p.unitCost : '';
   $('inUnitRetail').value = p.unitRetail != null ? p.unitRetail : '';
   $('inUnitCost').placeholder = hint(lines.map(l => catalogUnitCost(l.c, unitsPerCase(l.c, current))));
-  $('inUnitRetail').placeholder = hint(lines.map(l => catalogUnitRetail(l.c, unitsPerCase(l.c, current))));
+  $('inUnitRetail').placeholder = DEFAULT_UNIT_RETAIL.toFixed(2);
   // Bota: 3 units per case, baked in and not editable (Andrew 2026-11-27)
   const bota = !!current.bota;
   $('inUpc').disabled = bota;
@@ -587,13 +587,13 @@ function renderOrderTotals() {
     const oldCatalog = lines.some(l => l.c.cost === undefined || (!current.bota && l.c.upc === undefined));
     box.append(el('div', { class: 'warn', text: oldCatalog
       ? 'Load your catalog again (Displays, Update catalog) to bring in the desktop prices and units per case, or type them below.'
-      : `${t.unpriced} SKU${t.unpriced === 1 ? ' is' : 's are'} missing a unit cost, store price or units per case, left out of the money. Type them below or set them on the desktop.` }));
+      : `${t.unpriced} SKU${t.unpriced === 1 ? ' is' : 's are'} missing a unit cost or units per case, left out of the money. Type them below or set them on the desktop.` }));
   }
   const pr = current.price;
   const own = !!pr && (pr.unitCost != null || pr.unitRetail != null || pr.upc != null);
   $('priceNote').textContent = own
-    ? 'This display uses its own price. Blank boxes use the catalog.'
-    : 'Using the catalog prices from the desktop. Type here to change them for this display only.';
+    ? 'This display uses its own price. Blank boxes use the gray numbers.'
+    : `Using the gray numbers: unit cost and units per case from the desktop catalog, store price ${money(DEFAULT_UNIT_RETAIL)}. Type here to change them for this display only.`;
   $('btnPriceReset').hidden = !own;
 }
 
