@@ -261,13 +261,87 @@ function renderHome() {
   const list = $('displayList');
   list.replaceChildren();
   $('noDisplays').hidden = displays.length > 0;
+  // A card per display: front-view picture, name, summary, then Copy and Delete (Andrew 2026-11-28).
+  // Tapping the picture or name opens the display for editing, as before.
   for (const d of displays) {
+    const canvas = el('canvas', { class: 'thumb', 'aria-hidden': 'true' });
     list.append(el('li', {},
       el('button', { class: 'open', onclick: () => openBuild(d) },
-        el('b', { text: d.name }), el('span', { text: summary(d) })),
-      el('button', { class: 'mini', text: 'Copy', onclick: () => copyDisplay(d) }),
-      el('button', { class: 'mini danger', text: 'Delete', onclick: () => deleteDisplay(d) })
+        canvas, el('b', { text: d.name }), el('span', { text: summary(d) })),
+      el('div', { class: 'card-actions' },
+        el('button', { class: 'mini', text: 'Copy', onclick: () => copyDisplay(d) }),
+        el('button', { class: 'mini danger', text: 'Delete', onclick: () => deleteDisplay(d) }))
     ));
+    drawThumb(canvas, d);
+  }
+}
+
+// ---------- display pictures ----------
+
+// Decoded photos for the pictures, one per image key, kept while the app is open.
+const thumbImages = new Map();
+function thumbImage(key) {
+  if (!key || !catalog.images[key]) return Promise.resolve(null);
+  if (!thumbImages.has(key)) {
+    const img = new Image();
+    img.src = catalog.images[key];
+    thumbImages.set(key, img.decode().then(() => img, () => null));
+  }
+  return thumbImages.get(key);
+}
+
+const THUMB_ASPECT = 4 / 3; // card picture, height = width x this
+const THUMB_PAD = 0.08;     // empty space round the display, as a share of the picture
+
+/* Front view of a display, as a shopper sees it: every case and Bota unit by its front photo (or its
+   colour) at real proportions, back rows first so the front row covers them, and the POS sign. A thin
+   dark line round each box keeps stacked cases apart, like the seam lines in AR. */
+async function drawThumb(canvas, d) {
+  const cssW = canvas.clientWidth || 160;
+  const ratio = Math.min(3, window.devicePixelRatio || 1);
+  canvas.width = Math.round(cssW * ratio);
+  canvas.height = Math.round(cssW * THUMB_ASPECT * ratio);
+  const g = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const lay = layoutDisplay(d, casesById);
+
+  const boxes = [...lay.boxes].sort((a, b) => a.z - b.z); // back first
+  const [photos, sign] = await Promise.all([
+    Promise.all(boxes.map(b => thumbImage(b.c.front))),
+    lay.sign ? new Promise(res => { const i = new Image(); i.src = d.pos.dataUrl; i.decode().then(() => res(i), () => res(null)); }) : null
+  ]);
+
+  g.fillStyle = '#23262e';
+  g.fillRect(0, 0, W, H);
+  if (!boxes.length) {
+    g.fillStyle = '#9aa0ac';
+    g.font = `${Math.round(W / 10)}px -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('Empty', W / 2, H / 2);
+    return;
+  }
+
+  // fit the display's front (width x overall height) inside the padded picture, standing on a floor line
+  const s = Math.min(W * (1 - 2 * THUMB_PAD) / lay.width, H * (1 - 2 * THUMB_PAD) / lay.height);
+  const floor = H * (1 - THUMB_PAD); // stands near the bottom, spare room goes above
+  const X = (x) => W / 2 + x * s;
+  const Y = (y) => floor - y * s;
+  g.fillStyle = '#3a3e48';
+  g.fillRect(0, floor, W, Math.max(1, ratio));
+
+  const line = Math.max(1, ratio * 0.75);
+  boxes.forEach((b, i) => {
+    const x = X(b.x - b.w / 2), y = Y(b.y + b.h / 2), w = b.w * s, h = b.h * s;
+    if (photos[i]) g.drawImage(photos[i], x, y, w, h);
+    else { g.fillStyle = b.c.color || '#888888'; g.fillRect(x, y, w, h); }
+    g.strokeStyle = 'rgba(0,0,0,0.45)';
+    g.lineWidth = line;
+    g.strokeRect(x + line / 2, y + line / 2, w - line, h - line);
+  });
+  if (sign) {
+    const t = lay.sign;
+    g.drawImage(sign, X(t.x - t.w / 2), Y(t.y + t.h / 2), t.w * s, t.h * s);
   }
 }
 

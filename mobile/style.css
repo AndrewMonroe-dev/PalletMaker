@@ -100,16 +100,22 @@ main {
 .catalog-info .dim { flex: 1; }
 
 /* Display list */
-.display-list { list-style: none; margin: 14px 0 0; padding: 0; }
-.display-list li {
-  display: flex; align-items: center; gap: 8px;
-  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
-  margin-bottom: 10px; padding: 6px 6px 6px 14px;
+/* Display cards: 2 across on a phone, picture on top (Andrew 2026-11-28) */
+.display-list {
+  list-style: none; margin: 14px 0 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px;
 }
-.display-list .open { flex: 1; text-align: left; background: none; border: none; padding: 10px 0; }
-.display-list .open b { display: block; font-size: 1.02rem; }
-.display-list .open span { color: var(--text-dim); font-size: 0.85rem; }
-.display-list .mini { padding: 8px 10px; min-height: 40px; font-size: 0.85rem; }
+.display-list li {
+  display: flex; flex-direction: column; min-width: 0;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 8px;
+}
+.display-list .open { flex: 1; display: block; width: 100%; text-align: left; background: none; border: none; padding: 0; color: inherit; }
+.display-list .thumb { display: block; width: 100%; aspect-ratio: 3 / 4; border-radius: 6px; margin-bottom: 8px; }
+.display-list .open b { display: block; font-size: 0.98rem; overflow-wrap: anywhere; }
+.display-list .open span { display: block; color: var(--text-dim); font-size: 0.8rem; margin-top: 2px; }
+.display-list .card-actions { display: flex; gap: 6px; margin-top: 8px; }
+.display-list .mini { flex: 1; padding: 6px 8px; min-height: 36px; font-size: 0.82rem; }
 
 /* Build */
 .side-label { text-align: center; font-size: 0.72rem; letter-spacing: 0.2em; color: var(--text-dim); margin: 6px 0; }
