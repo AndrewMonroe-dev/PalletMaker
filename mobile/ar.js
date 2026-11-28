@@ -31,6 +31,14 @@ const SIGN_LEAN = 55 * Math.PI / 180; // leaning back from upright
 const SIGN_GAP = 1;        // inches between the sign's top edge and the display's front
 const SIGN_PX = 256;       // canvas pixels per SIGN_H, text stays sharp
 
+// Seam lines (Andrew 2026-11-28): faces with no photo used to be one flat colour, so stacked cases
+// ran together into solid columns. Each such face now has a thin darker line round its edge, so
+// where two cases touch the two lines meet and show the seam (about 0.25 in wide in all).
+const EDGE_IN = 0.12;      // line width in inches on each face
+const EDGE_DARK = 0.35;    // line colour = the case colour times this in linear light (about 60% as bright on screen)
+const EDGE_PX_PER_IN = 24; // canvas resolution, lowered for big faces to stay within EDGE_MAX_PX
+const EDGE_MAX_PX = 512;
+
 export async function buildUsdz(display, catalog) {
   const casesById = new Map(catalog.cases.map(c => [c.id, c]));
   const lay = layoutDisplay(display, casesById);
@@ -46,14 +54,19 @@ export async function buildUsdz(display, catalog) {
     return textures.get(key);
   }
 
-  async function material(imageKey, flatColor) {
+  // wIn x hIn is the face size in inches. A face with no photo gets a plain colour with a thin
+  // seam line round its edge (see EDGE_* below), made once per colour and face size.
+  async function material(imageKey, flatColor, wIn, hIn) {
     const tex = await texture(imageKey);
-    const key = tex ? 'img:' + imageKey : 'col:' + flatColor;
+    const key = tex ? 'img:' + imageKey : 'col:' + flatColor + ':' + wIn.toFixed(3) + 'x' + hIn.toFixed(3);
     if (!materials.has(key)) {
-      materials.set(key, tex
-        // colour stays white: the exporter multiplies the photo by it
-        ? new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, roughness: 0.85, metalness: 0 })
-        : new THREE.MeshStandardMaterial({ color: flatColor, roughness: 0.85, metalness: 0 }));
+      let map = tex;
+      if (!map) {
+        map = new THREE.CanvasTexture(edgeCanvas(flatColor, wIn, hIn));
+        map.colorSpace = THREE.SRGBColorSpace;
+      }
+      // colour stays white: the exporter multiplies the picture by it
+      materials.set(key, new THREE.MeshStandardMaterial({ color: 0xffffff, map, roughness: 0.85, metalness: 0 }));
     }
     return materials.get(key);
   }
@@ -79,10 +92,10 @@ export async function buildUsdz(display, catalog) {
     const w = b.w * IN, h = b.h * IN, d = b.d * IN;
     const x = b.x * IN, y = b.y * IN, z = b.z * IN;
     const [front, side, back, flat] = await Promise.all([
-      material(c.front, c.color),
-      material(c.side, c.color),
-      material(c.back, c.color),
-      material(null, c.color)
+      material(c.front, c.color, b.w, b.h),
+      material(c.side, c.color, b.d, b.h),
+      material(c.back, c.color, b.w, b.h),
+      material(null, c.color, b.w, b.d)
     ]);
     addFace(plane(w, h), front, x, y, z + d / 2, 0, 0);               // front, faces +z
     addFace(plane(w, h), back, x, y, z - d / 2, 0, Math.PI);          // back
@@ -143,6 +156,24 @@ function loadTexture(dataUrl, max = TEX_MAX) {
     img.onerror = () => resolve(null);
     img.src = dataUrl;
   });
+}
+
+// A plain face: the case colour with a darker line EDGE_IN wide round the edge. The canvas keeps the
+// face's own shape so the line is the same width on every side and on every case size.
+export function edgeCanvas(color, wIn, hIn) {
+  const ppi = Math.min(EDGE_PX_PER_IN, EDGE_MAX_PX / Math.max(wIn, hIn));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(8, Math.round(wIn * ppi));
+  canvas.height = Math.max(8, Math.round(hIn * ppi));
+  const base = new THREE.Color(color || '#888888');
+  const g = canvas.getContext('2d');
+  g.fillStyle = base.getStyle();
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  const line = Math.max(2, Math.round(EDGE_IN * ppi));
+  g.strokeStyle = base.clone().multiplyScalar(EDGE_DARK).getStyle();
+  g.lineWidth = line;
+  g.strokeRect(line / 2, line / 2, canvas.width - line, canvas.height - line);
+  return canvas;
 }
 
 // Draws the totals sign: total cases on top, store cost and store profit below, white and green on
