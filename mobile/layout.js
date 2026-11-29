@@ -28,10 +28,25 @@
    (starts at the display's width, then + and - on the build screen), height = width x `aspect`
    (the picture's own height / width). Counted in the overall height.
 
+   Two-sided (Andrew 2026-11-29, his pick "flip a row"): `back: [bool, ...]` runs alongside `rows`,
+   true for a row that faces the back. Missing or short means facing front. A back row turns round:
+   its columns sit flush with the BACK edge of the row, Bota units flush with the back of their
+   column, and the box carries `flip` so ar.js puts the front photo on the back face. Columns keep
+   their left-to-right order as seen from the front. With any back row the POS sign stands in the
+   middle front to back (`sign.twoSided`, ar.js draws it back to back so both sides read).
+
    Every box carries its own w/h/d plus `c` (the catalog case, for photos and colour).
    Axes: x to the right, y up, z toward the viewer (front). Origin at floor level, centered. */
 
 export const BOTA_UNITS = 3;
+
+export function facesBack(display, r) {
+  return !!(display.back && display.back[r]);
+}
+
+export function isTwoSided(display) {
+  return display.rows.some((_, r) => facesBack(display, r));
+}
 
 export function layoutDisplay(display, casesById) {
   const bota = !!display.bota;
@@ -39,7 +54,7 @@ export function layoutDisplay(display, casesById) {
   let missing = 0;
   let needsReload = 0;
 
-  for (const row of display.rows) {
+  display.rows.forEach((row, ri) => {
     const cols = [];
     for (const col of row) {
       const c = casesById.get(col.caseId);
@@ -53,8 +68,8 @@ export function layoutDisplay(display, casesById) {
     }
     const width = cols.reduce((s, k) => s + k.slot, 0);
     const depth = cols.reduce((m, k) => Math.max(m, k.depth), 0);
-    rows.push({ cols, width, depth });
-  }
+    rows.push({ cols, width, depth, flip: facesBack(display, ri) });
+  });
 
   const width = rows.reduce((m, r) => Math.max(m, r.width), 0);
   const depth = rows.reduce((s, r) => s + r.depth, 0);
@@ -66,16 +81,20 @@ export function layoutDisplay(display, casesById) {
   let rowFront = depth / 2;
   for (const r of rows) {
     let x = -r.width / 2;
+    const flip = r.flip;
+    const rowBack = rowFront - r.depth;
+    // centre of something `dd` deep pushed to the row's front edge, or its back edge when flipped
+    const zAt = (dd) => flip ? rowBack + dd / 2 : rowFront - dd / 2;
     for (const { c, count, units, slot } of r.cols) {
       const cx = x + slot / 2;
       for (let k = 0; k < count; k++) {
-        boxes.push({ c, w: c.w, h: c.h, d: c.d, x: cx, y: c.h * k + c.h / 2, z: rowFront - c.d / 2 });
+        boxes.push({ c, w: c.w, h: c.h, d: c.d, x: cx, y: c.h * k + c.h / 2, z: zAt(c.d), flip });
       }
       caseCount += count;
       let top = c.h * count;
       if (units) {
         for (let j = 0; j < BOTA_UNITS; j++) {
-          boxes.push({ c, w: c.uw, h: c.uh, d: c.ud, x: cx + (j - (BOTA_UNITS - 1) / 2) * c.uw, y: top + c.uh / 2, z: rowFront - c.ud / 2 });
+          boxes.push({ c, w: c.uw, h: c.uh, d: c.ud, x: cx + (j - (BOTA_UNITS - 1) / 2) * c.uw, y: top + c.uh / 2, z: zAt(c.ud), flip });
         }
         unitCount += BOTA_UNITS;
         top += c.uh;
@@ -91,7 +110,8 @@ export function layoutDisplay(display, casesById) {
   if (pos && pos.dataUrl && boxes.length) {
     const w = pos.width > 0 ? pos.width : width;
     const h = w * pos.aspect;
-    sign = { w, h, x: 0, y: height + h / 2, z: -depth / 2 };
+    const twoSided = rows.some(r => r.flip);
+    sign = { w, h, x: 0, y: height + h / 2, z: twoSided ? 0 : -depth / 2, twoSided };
     height += h;
   }
 

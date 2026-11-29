@@ -6,7 +6,7 @@
      catalog  -> { loadedAt, fileName, cases: [...], images: { key: dataUrl }, skipped }
      displays -> [ display, ... ]  (format documented in layout.js) */
 
-import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals, unitsPerCase, catalogUnitCost, DEFAULT_UNIT_RETAIL } from './layout.js';
+import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals, unitsPerCase, catalogUnitCost, DEFAULT_UNIT_RETAIL, facesBack, isTwoSided } from './layout.js';
 
 // ---------- storage ----------
 
@@ -192,7 +192,7 @@ function newDisplay() {
 function summary(d) {
   const lay = layoutDisplay(d, casesById);
   const cols = d.rows.reduce((s, r) => s + r.length, 0);
-  return `${d.bota ? 'Bota, ' : ''}${d.pos ? 'POS sign, ' : ''}${d.rows.length} row${d.rows.length === 1 ? '' : 's'}, ${cols} column${cols === 1 ? '' : 's'}, ${countText(lay)}`;
+  return `${isTwoSided(d) ? 'two-sided, ' : ''}${d.bota ? 'Bota, ' : ''}${d.pos ? 'POS sign, ' : ''}${d.rows.length} row${d.rows.length === 1 ? '' : 's'}, ${cols} column${cols === 1 ? '' : 's'}, ${countText(lay)}`;
 }
 
 // ---------- rendering helpers ----------
@@ -340,15 +340,19 @@ function renderBuild() {
     });
     cols.append(el('button', { class: 'add-tile', text: '+', 'aria-label': 'Add a column', onclick: () => openPicker({ type: 'add', r }) }));
 
+    const flipped = facesBack(current, r);
     const label = el('div', { class: 'label', text: `Row ${r + 1}` });
-    if (r === 0) label.append(el('small', { text: 'front' }));
+    if (flipped) label.append(el('small', { class: 'faces-back', text: 'faces back' }));
+    else if (r === 0) label.append(el('small', { text: 'front' }));
+    // Flip turns the row to face the back, for a display shoppable from two sides (Andrew 2026-11-29)
+    const flip = el('button', { class: 'flip' + (flipped ? ' on' : ''), text: 'Flip', 'aria-pressed': String(flipped), onclick: () => flipRow(r) });
     const back = el('button', { text: '▲ Back', onclick: () => moveRow(r, 1) });
     const fwd = el('button', { text: '▼ Front', onclick: () => moveRow(r, -1) });
     back.disabled = r === current.rows.length - 1;
     fwd.disabled = r === 0;
     const del = el('button', { class: 'danger', text: '✕', 'aria-label': 'Remove row', onclick: () => removeRow(r) });
 
-    rowsEl.append(el('div', { class: 'row-card' }, el('div', { class: 'row-head' }, label, back, fwd, del), cols));
+    rowsEl.append(el('div', { class: 'row-card' + (flipped ? ' flipped' : '') }, el('div', { class: 'row-head' }, label, flip, back, fwd, del), cols));
   }
 
   $('chkBota').checked = !!current.bota;
@@ -365,18 +369,35 @@ function renderBuild() {
   warn.replaceChildren(...displayWarnings(lay).map(t => el('div', { class: 'warn', text: t })));
 }
 
+// current.back runs alongside current.rows (layout.js). Brought to the same length before any row
+// is added, moved or removed, so each flag stays with its row.
+function backFlags() {
+  current.back = current.rows.map((_, r) => facesBack(current, r));
+  return current.back;
+}
+
+function flipRow(r) {
+  const back = backFlags();
+  back[r] = !back[r];
+  touch();
+  renderBuild();
+}
+
 function moveRow(r, dir) {
   const to = r + dir;
   if (to < 0 || to >= current.rows.length) return;
+  const back = backFlags();
   [current.rows[r], current.rows[to]] = [current.rows[to], current.rows[r]];
+  [back[r], back[to]] = [back[to], back[r]];
   touch();
   renderBuild();
 }
 
 function removeRow(r) {
   if (current.rows[r].length && !confirm(`Remove row ${r + 1} and its ${current.rows[r].length} column(s)?`)) return;
+  backFlags().splice(r, 1);
   current.rows.splice(r, 1);
-  if (!current.rows.length) current.rows.push([]);
+  if (!current.rows.length) { current.rows.push([]); current.back = [false]; }
   touch();
   renderBuild();
 }
@@ -684,6 +705,7 @@ function bind() {
     if (name && name.trim()) { current.name = name.trim(); touch(); renderBuild(); }
   });
   $('btnAddRow').addEventListener('click', () => {
+    backFlags().push(false);
     current.rows.push([]);
     touch();
     renderBuild();
@@ -691,6 +713,7 @@ function bind() {
   });
   // rows[0] is the front, so a new front row goes at index 0 and the others move back one
   $('btnAddRowFront').addEventListener('click', () => {
+    backFlags().unshift(false);
     current.rows.unshift([]);
     touch();
     renderBuild();

@@ -140,6 +140,10 @@ main {
 .row-head .label { flex: 1; font-weight: 600; font-size: 0.92rem; }
 .row-head .label small { color: var(--text-dim); font-weight: 400; margin-left: 6px; }
 .row-head button { min-height: 36px; padding: 4px 10px; font-size: 0.85rem; }
+/* a row that faces the back of a two-sided display (Andrew 2026-11-29) */
+.row-head .flip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.row-head .label small.faces-back { color: var(--accent); font-weight: 600; }
+.row-card.flipped { border-color: var(--accent); }
 .cols { display: flex; gap: 8px; overflow-x: auto; padding: 2px 12px 2px; scroll-snap-type: x proximity; }
 .col-tile {
   flex: 0 0 88px; position: relative; padding: 0; overflow: hidden;

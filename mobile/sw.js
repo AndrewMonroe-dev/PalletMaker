@@ -5,7 +5,7 @@
    The launch intro files below live in the DESKTOP folders (../vendor, ../js) and are shared with
    it, so a change to the desktop intro also needs a bump here to reach phones. */
 
-const VERSION = 'pm-mobile-19';
+const VERSION = 'pm-mobile-20';
 const FILES = [
   './',
   'index.html',

@@ -20,6 +20,7 @@ import { layoutDisplay, orderLines, orderTotals } from './layout.js';
 
 const IN = 0.0254; // inches to metres
 const TEX_MAX = 512;
+const SIGN_SPLIT = 0.04;   // inches between the two back-to-back POS signs on a two-sided display
 
 // Totals sign (Andrew 2026-11-27): total cases, store cost and store profit on a small sign on the
 // floor at the front of the display, leaning back so it reads from standing height. It is part
@@ -111,8 +112,11 @@ export async function buildScene(display, catalog, { totals = false, cache = nul
       material(c.back, c.color, b.w, b.h),
       material(null, c.color, b.w, b.d)
     ]);
-    addFace(plane(w, h), front, x, y, z + d / 2, 0, 0);               // front, faces +z
-    addFace(plane(w, h), back, x, y, z - d / 2, 0, Math.PI);          // back
+    // a row that faces the back (b.flip) shows its front photo to the back. Turning a box half round
+    // swaps the two sides too, but both carry the same photo, so only front and back change.
+    const [toFront, toBack] = b.flip ? [back, front] : [front, back];
+    addFace(plane(w, h), toFront, x, y, z + d / 2, 0, 0);             // front, faces +z
+    addFace(plane(w, h), toBack, x, y, z - d / 2, 0, Math.PI);        // back
     addFace(plane(d, h), side, x + w / 2, y, z, 0, Math.PI / 2);      // right side
     addFace(plane(d, h), side, x - w / 2, y, z, 0, -Math.PI / 2);     // left side
     addFace(plane(w, d), flat, x, y + h / 2, z, -Math.PI / 2, 0);     // top
@@ -129,7 +133,15 @@ export async function buildScene(display, catalog, { totals = false, cache = nul
     const tex = await loadTexture(display.pos.dataUrl, 1024);
     if (tex) {
       const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, alphaTest: 0.5, roughness: 0.85, metalness: 0 });
-      addFace(new THREE.PlaneGeometry(s.w * IN, s.h * IN), mat, s.x * IN, s.y * IN, s.z * IN, 0, 0);
+      const geo = new THREE.PlaneGeometry(s.w * IN, s.h * IN);
+      if (s.twoSided) {
+        // Two-sided display: two one-sided signs back to back, SIGN_SPLIT apart, so each side reads
+        // the right way round. Faces are one-sided in the file, so neither shows through the other.
+        addFace(geo, mat, s.x * IN, s.y * IN, (s.z + SIGN_SPLIT / 2) * IN, 0, 0);
+        addFace(geo, mat, s.x * IN, s.y * IN, (s.z - SIGN_SPLIT / 2) * IN, 0, Math.PI);
+      } else {
+        addFace(geo, mat, s.x * IN, s.y * IN, s.z * IN, 0, 0);
+      }
     }
   }
 
