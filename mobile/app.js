@@ -640,9 +640,10 @@ async function handleAr() {
     arUrl = URL.createObjectURL(blob);
     const safe = current.name.replace(/[^\w\- ]+/g, '').trim() || 'display';
     arFile = new File([blob], safe + '.usdz', { type: 'model/vnd.usdz+zip' });
-    // allowsContentScaling=0 locks Quick Look to real-world size (no pinch to resize).
+    // Pinch to resize is left on (Andrew, 2026-11-29): Quick Look sometimes misjudges the floor and
+    // the display looks the wrong size, so he needs to correct it. Double tap snaps back to 100%.
     // Totals are a sign inside the model (ar.js), not Quick Look's banner, which did not show.
-    $('arLink').href = arUrl + '#allowsContentScaling=0';
+    $('arLink').href = arUrl;
     $('arSheet').hidden = false;
   } catch (e) {
     console.error(e);
