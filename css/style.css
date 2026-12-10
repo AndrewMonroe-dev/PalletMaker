@@ -155,8 +155,10 @@ main { padding: 20px; }
 }
 .bulk-actions-bar.hidden { display: none; }
 /* wraps onto a second line when the buttons don't fit the list's width (Delete Selected made four) */
-.bulk-actions-bar { flex-wrap: wrap; }
-.bulk-actions-bar > span { flex-basis: 100%; }
+.bulk-actions-bar { flex-wrap: wrap; position: relative; }
+.bulk-actions-bar > span { flex-basis: 100%; min-height: 28px; display: flex; align-items: center; }
+/* the clear-selection x sits at the right end of the "N selected" line, not on a line of its own */
+.bulk-actions-bar > .btn-icon { position: absolute; top: 0; right: 0; }
 .bulk-actions-bar .btn-secondary, .bulk-actions-bar .btn-danger { padding: 6px 10px; font-size: 0.8rem; white-space: nowrap; }
 
 .bulk-panel {

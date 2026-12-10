@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>PalletMaker</title>
-<link rel="stylesheet" href="css/style.css">
+<!-- ?v= on the app's own files (Andrew 2026-12-10): GitHub Pages lets browsers keep each file 10
+     minutes and a refresh only re-checks this page, so a release could pair this page with an old
+     style.css (Delete Selected ran under the next panel). Bump it on every release that changes
+     css/ or js/ files. -->
+<link rel="stylesheet" href="css/style.css?v=20261210-2">
 <script>
   // Skip the launch intro after the first load in a tab and when the device asks for reduced motion.
   try {
@@ -440,9 +444,9 @@
 </main>
 
 <!-- Launch intro first, so it starts before the CDN scripts below are fetched. -->
-<script src="vendor/lottie_light.min.js"></script>
-<script src="js/introAnimation.js"></script>
-<script src="js/splash.js"></script>
+<script src="vendor/lottie_light.min.js?v=20261210-2"></script>
+<script src="js/introAnimation.js?v=20261210-2"></script>
+<script src="js/splash.js?v=20261210-2"></script>
 <script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
 <!-- AR export deliberately uses its OWN, much newer three.js (0.160.0) loaded as ES modules under
      the "three" bare specifier, entirely separate from the r0.128 UMD build above that the live
@@ -471,12 +475,12 @@
   window.USDZExporter = USDZExporter;
 </script>
 <script src="https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js" type="module"></script>
-<script src="js/storage.js"></script>
-<script src="js/fileSync.js"></script>
-<script src="js/itemTypes.js"></script>
-<script src="js/cases.js"></script>
-<script src="js/grid.js"></script>
-<script src="js/viewer3d.js"></script>
-<script src="js/main.js"></script>
+<script src="js/storage.js?v=20261210-2"></script>
+<script src="js/fileSync.js?v=20261210-2"></script>
+<script src="js/itemTypes.js?v=20261210-2"></script>
+<script src="js/cases.js?v=20261210-2"></script>
+<script src="js/grid.js?v=20261210-2"></script>
+<script src="js/viewer3d.js?v=20261210-2"></script>
+<script src="js/main.js?v=20261210-2"></script>
 </body>
 </html>

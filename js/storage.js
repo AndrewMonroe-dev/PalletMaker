@@ -326,18 +326,6 @@ function moveArrayItem(arr, from, to) {
   arr.splice(to, 0, item);
 }
 
-// Names of the projects (displays) with at least one placed item, base or topper, that test(item)
-// matches -- for the bulk delete warnings (Andrew 2026-12-10).
-function projectsUsing(state, test) {
-  const names = [];
-  for (const p of state.projects || []) {
-    const used = (p.stacks || []).some(s =>
-      (s.items || []).some(test) || (s.toppers || []).some(t => (t.items || []).some(test)));
-    if (used) names.push(p.name || 'Untitled');
-  }
-  return names;
-}
-
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')

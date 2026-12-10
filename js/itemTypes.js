@@ -183,24 +183,12 @@ const ItemTypes = (() => {
     document.getElementById('bulkCaseForm').addEventListener('submit', handleBulkCaseSubmit);
   }
 
-  // Deletes every ticked item type in one go (Andrew 2026-12-10). Same effect per item type as the
-  // single Delete button: cases built from it stay and show "(missing item type)", placed items stay
-  // on the floor and show as deleted. The confirm names everything that goes and both knock-ons.
+  // Deletes every ticked item type at once, no confirm (Andrew 2026-12-10: "no other checks or
+  // balances"). Same effect per item type as the single Delete button: cases built from it stay and
+  // show "(missing item type)", placed items stay on the floor and show as deleted.
   function handleBulkDelete() {
-    const doomed = state.itemTypes.filter(it => bulkSelectedIds.has(it.id));
-    if (doomed.length === 0) return;
-    const ids = new Set(doomed.map(it => it.id));
-    const n = doomed.length;
-    let msg = `Delete ${n} item type${n > 1 ? 's' : ''}: ${doomed.map(it => it.name).join(', ')}? This cannot be undone.`;
-    const orphanCases = state.cases.filter(c => ids.has(c.itemTypeId));
-    if (orphanCases.length > 0) {
-      msg += `\n\n${orphanCases.length} case${orphanCases.length > 1 ? 's are' : ' is'} built from ${n > 1 ? 'them' : 'it'} and will show "(missing item type)": ${orphanCases.map(c => c.name).join(', ')}.`;
-    }
-    const projects = projectsUsing(state, item => ids.has(item.itemTypeId));
-    if (projects.length > 0) {
-      msg += `\n\nUsed in ${projects.length > 1 ? 'these displays' : 'this display'}: ${projects.join(', ')}. Placed ones will show as deleted there.`;
-    }
-    if (!confirm(msg)) return;
+    const ids = new Set(state.itemTypes.filter(it => bulkSelectedIds.has(it.id)).map(it => it.id));
+    if (ids.size === 0) return;
     state.itemTypes = state.itemTypes.filter(it => !ids.has(it.id));
     bulkSelectedIds.clear();
     saveState(state);
