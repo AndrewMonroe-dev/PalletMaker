@@ -131,7 +131,7 @@ function buildCatalog(backup, fileName) {
     });
   }
 
-  cases.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  // Kept in the desktop Cases tab order, which Andrew sets by dragging (2026-12-10). Was A to Z.
   return { loadedAt: new Date().toISOString(), fileName, cases, images, skipped };
 }
 

@@ -254,6 +254,78 @@ function getSwatchFlatColor(sw) {
   return sw.avgColor || sw.color || '#888888';
 }
 
+// Grip for dragging a list row to a new place (Item Types and Cases lists, Andrew 2026-12-10).
+// Pointer events on the grip only, not HTML drag and drop, so it never mixes with photos dropped
+// on the Item Types list or with the Grid's draggable chips, and the rest of the row still opens
+// it on click. A line on the row edge shows where it will land. onMove(from, to) gets the row's
+// index before and its index after the move, both counted in the list as it is drawn.
+function makeReorderGrip(listEl, row, from, onMove) {
+  const grip = document.createElement('span');
+  grip.className = 'row-grip';
+  grip.textContent = '⠿';
+  grip.title = 'Drag to move';
+  grip.addEventListener('click', (e) => e.stopPropagation());
+
+  let others = [];
+  let to = from;
+  let scrollTimer = null;
+  let lastY = 0;
+
+  function clearMarks() {
+    others.forEach(r => r.classList.remove('drop-before', 'drop-after'));
+  }
+  function place(y) {
+    lastY = y;
+    to = others.filter(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2 < y; }).length;
+    clearMarks();
+    if (others.length === 0) return;
+    if (to < others.length) others[to].classList.add('drop-before');
+    else others[others.length - 1].classList.add('drop-after');
+  }
+  // keeps the page scrolling while the pointer is held near the top or bottom of the window
+  function autoScroll() {
+    const edge = 50;
+    const step = lastY < edge ? -14 : lastY > window.innerHeight - edge ? 14 : 0;
+    if (step) { window.scrollBy(0, step); place(lastY); }
+  }
+  function finish(commit) {
+    clearInterval(scrollTimer);
+    clearMarks();
+    row.classList.remove('dragging');
+    listEl.classList.remove('reordering');
+    grip.removeEventListener('pointermove', onPointerMove);
+    grip.removeEventListener('pointerup', onPointerUp);
+    grip.removeEventListener('pointercancel', onPointerCancel);
+    if (commit && to !== from) onMove(from, to);
+  }
+  function onPointerMove(e) { place(e.clientY); }
+  function onPointerUp() { finish(true); }
+  function onPointerCancel() { finish(false); }
+
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    grip.setPointerCapture(e.pointerId);
+    others = Array.from(listEl.querySelectorAll(':scope > .item-type-row')).filter(r => r !== row);
+    to = from;
+    lastY = e.clientY;
+    row.classList.add('dragging');
+    listEl.classList.add('reordering');
+    grip.addEventListener('pointermove', onPointerMove);
+    scrollTimer = setInterval(autoScroll, 30);
+    grip.addEventListener('pointerup', onPointerUp);
+    grip.addEventListener('pointercancel', onPointerCancel);
+  });
+  return grip;
+}
+
+// Moves one entry of an array from index `from` to index `to` (to counted after it is taken out).
+function moveArrayItem(arr, from, to) {
+  const [item] = arr.splice(from, 1);
+  arr.splice(to, 0, item);
+}
+
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')

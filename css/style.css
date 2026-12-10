@@ -134,6 +134,17 @@ main { padding: 20px; }
 .item-type-row .row-dims { font-size: 0.75rem; color: var(--text-dim); }
 .item-type-row .row-select { flex-shrink: 0; }
 
+/* grip for dragging a row to a new place in the list (storage.js makeReorderGrip) */
+.item-type-row .row-grip {
+  flex-shrink: 0; width: 9px; margin: -8px -5px -8px -5px; padding: 8px 0; font-size: 0.8rem;
+  color: var(--text-dim); cursor: grab; text-align: center; user-select: none; touch-action: none;
+}
+.item-type-row .row-grip:hover { color: var(--text); }
+.item-type-list.reordering, .item-type-list.reordering .row-grip { cursor: grabbing; user-select: none; }
+.item-type-row.dragging { opacity: 0.45; }
+.item-type-row.drop-before { box-shadow: 0 -4px 0 -1px var(--accent); }
+.item-type-row.drop-after { box-shadow: 0 4px 0 -1px var(--accent); }
+
 .bulk-actions-bar {
   display: flex;
   align-items: center;

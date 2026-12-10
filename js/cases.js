@@ -170,13 +170,14 @@ const Cases = (() => {
       return;
     }
     listEl.innerHTML = '';
-    state.cases.forEach(c => {
+    state.cases.forEach((c, idx) => {
       const itemType = ItemTypes.getItemType(c.itemTypeId);
       const swatch = itemType ? itemType.palette.find(s => s.id === c.swatchId) : null;
 
       const row = document.createElement('div');
       row.className = 'item-type-row' + (c.id === selectedId ? ' selected' : '');
       row.dataset.id = c.id;
+      const grip = makeReorderGrip(listEl, row, idx, moveCase);
 
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
@@ -202,6 +203,7 @@ const Cases = (() => {
       dims.className = 'row-dims';
       dims.textContent = itemType ? `${c.rows}x${c.cols}x${c.layers}` : '(missing item type)';
 
+      row.appendChild(grip);
       row.appendChild(checkbox);
       row.appendChild(preview);
       row.appendChild(name);
@@ -210,6 +212,14 @@ const Cases = (() => {
       listEl.appendChild(row);
     });
     renderBulkBar();
+  }
+
+  // Dragged to a new place by its grip (Andrew 2026-12-10). The order is the Grid tab's product
+  // list order, and the phone's case list order after its next catalog load.
+  function moveCase(from, to) {
+    moveArrayItem(state.cases, from, to);
+    saveState(state);
+    renderList();
   }
 
   function showEmptyDetail() {

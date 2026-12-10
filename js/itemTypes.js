@@ -107,10 +107,11 @@ const ItemTypes = (() => {
       return;
     }
     listEl.innerHTML = '';
-    state.itemTypes.forEach(it => {
+    state.itemTypes.forEach((it, idx) => {
       const row = document.createElement('div');
       row.className = 'item-type-row' + (it.id === selectedId ? ' selected' : '');
       row.dataset.id = it.id;
+      const grip = makeReorderGrip(listEl, row, idx, moveItemType);
 
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
@@ -137,6 +138,7 @@ const ItemTypes = (() => {
       dims.className = 'row-dims';
       dims.textContent = `${it.width}"x${it.height}"x${it.depth}"`;
 
+      row.appendChild(grip);
       row.appendChild(checkbox);
       row.appendChild(preview);
       row.appendChild(name);
@@ -145,6 +147,14 @@ const ItemTypes = (() => {
       listEl.appendChild(row);
     });
     renderBulkBar();
+  }
+
+  // Dragged to a new place by its grip (Andrew 2026-12-10). The order is the Grid tab's product
+  // list order and the Cases tab's item type picker order.
+  function moveItemType(from, to) {
+    moveArrayItem(state.itemTypes, from, to);
+    saveState(state);
+    renderList();
   }
 
   function renderBulkBar() {
