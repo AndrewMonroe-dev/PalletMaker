@@ -154,6 +154,10 @@ main { padding: 20px; }
   color: var(--text-dim);
 }
 .bulk-actions-bar.hidden { display: none; }
+/* wraps onto a second line when the buttons don't fit the list's width (Delete Selected made four) */
+.bulk-actions-bar { flex-wrap: wrap; }
+.bulk-actions-bar > span { flex-basis: 100%; }
+.bulk-actions-bar .btn-secondary, .bulk-actions-bar .btn-danger { padding: 6px 10px; font-size: 0.8rem; white-space: nowrap; }
 
 .bulk-panel {
   grid-column: 1 / -1;

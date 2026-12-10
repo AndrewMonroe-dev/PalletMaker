@@ -46,10 +46,37 @@ const Cases = (() => {
       renderList();
     });
     document.getElementById('btnCaseBulkEdit').addEventListener('click', openBulkEditPanel);
+    document.getElementById('btnCaseBulkDelete').addEventListener('click', handleBulkDelete);
     document.getElementById('btnCaseBulkEditCancel').addEventListener('click', () => {
       document.getElementById('caseBulkEditPanel').classList.add('hidden');
     });
     document.getElementById('caseBulkEditForm').addEventListener('submit', handleBulkEditSubmit);
+  }
+
+  // Deletes every ticked case in one go (Andrew 2026-12-10). Same effect per case as the single
+  // Delete button: placed copies stay on the floor and show as deleted. The confirm names every
+  // case that goes and the displays that use them.
+  function handleBulkDelete() {
+    const doomed = state.cases.filter(c => bulkSelectedIds.has(c.id));
+    if (doomed.length === 0) return;
+    const ids = new Set(doomed.map(c => c.id));
+    const n = doomed.length;
+    let msg = `Delete ${n} case${n > 1 ? 's' : ''}: ${doomed.map(c => c.name).join(', ')}? This cannot be undone.`;
+    const projects = projectsUsing(state, item => item.kind === 'case' && ids.has(item.caseId));
+    if (projects.length > 0) {
+      msg += `\n\nUsed in ${projects.length > 1 ? 'these displays' : 'this display'}: ${projects.join(', ')}. Placed ones will show as deleted there.`;
+    }
+    if (!confirm(msg)) return;
+    state.cases = state.cases.filter(c => !ids.has(c.id));
+    bulkSelectedIds.clear();
+    saveState(state);
+    document.getElementById('caseBulkEditPanel').classList.add('hidden');
+    if ((selectedId && ids.has(selectedId)) || (editingId && ids.has(editingId))) {
+      editingId = null;
+      showEmptyDetail();
+    } else {
+      renderList();
+    }
   }
 
   function renderBulkBar() {
