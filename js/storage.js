@@ -91,15 +91,23 @@ function readFileAsDataUrl(file) {
 // keepAlpha (image panels only): if the picture really has transparent pixels, skip the white
 // backing and store a PNG instead so the panel keeps its see-through areas. Opaque pictures still
 // take the small JPEG path.
+//
+// Case photos (keepAlpha false): a see-through border round the box is cut off first (Andrew
+// 2026-12-10). Every 3D view stretches the whole photo across the case face, so a transparent PNG
+// with clear space round the box drew the box smaller than the case, with a white frame (the
+// clear part became white below). Only the outer border goes: clear areas inside the picture stay.
 function downscaleImageDataUrl(dataUrl, maxDim = 1000, quality = 0.85, keepAlpha = false) {
   return new Promise((resolve) => {
     if (!dataUrl) { resolve(null); return; }
     const img = new Image();
     img.onload = () => {
       try {
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
+        const crop = keepAlpha
+          ? { x: 0, y: 0, w: img.width, h: img.height }
+          : findImageContentBounds(img, (r, g, b, a) => a > CLEAR_ALPHA);
+        const scale = Math.min(1, maxDim / Math.max(crop.w, crop.h));
+        const w = Math.max(1, Math.round(crop.w * scale));
+        const h = Math.max(1, Math.round(crop.h * scale));
         const canvas = document.createElement('canvas');
         canvas.width = w;
         canvas.height = h;
@@ -116,13 +124,84 @@ function downscaleImageDataUrl(dataUrl, maxDim = 1000, quality = 0.85, keepAlpha
         }
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
+        ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, 0, 0, w, h);
         resolve(canvas.toDataURL('image/jpeg', quality));
       } catch (e) {
         resolve(dataUrl); // fall back to the original rather than losing the image entirely
       }
     };
     img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+const CLEAR_ALPHA = 16;  // alpha at or below this counts as see-through when trimming a border
+const WHITE_MIN = 238;   // r, g and b all at or above this counts as blank white (JPEG noise included)
+
+// The smallest rectangle holding every pixel keep(r, g, b, a) says is content, scanning in from
+// each edge. A row or column counts as border if at most 0.5% of its pixels are content, so a few
+// stray JPEG specks don't stop the trim. Returns the whole image when nothing would be cut, or
+// when the content would be under 5% of the picture (an almost blank photo is left alone).
+function findImageContentBounds(img, keep) {
+  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  const whole = { x: 0, y: 0, w: W, h: H };
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  const px = ctx.getImageData(0, 0, W, H).data;
+  const isContent = (x, y) => { const i = (y * W + x) * 4; return keep(px[i], px[i + 1], px[i + 2], px[i + 3]); };
+  const rowBlank = (y, x0, x1) => {
+    const allow = Math.floor((x1 - x0) * 0.005);
+    let n = 0;
+    for (let x = x0; x < x1; x++) if (isContent(x, y) && ++n > allow) return false;
+    return true;
+  };
+  const colBlank = (x, y0, y1) => {
+    const allow = Math.floor((y1 - y0) * 0.005);
+    let n = 0;
+    for (let y = y0; y < y1; y++) if (isContent(x, y) && ++n > allow) return false;
+    return true;
+  };
+  let top = 0, bottom = H, left = 0, right = W;
+  while (top < bottom && rowBlank(top, 0, W)) top++;
+  while (bottom > top && rowBlank(bottom - 1, 0, W)) bottom--;
+  while (left < right && colBlank(left, top, bottom)) left++;
+  while (right > left && colBlank(right - 1, top, bottom)) right--;
+  const w = right - left, h = bottom - top;
+  if (w <= 0 || h <= 0 || w * h < W * H * 0.05) return whole;
+  return { x: left, y: top, w, h };
+}
+
+// For photos already saved before the upload trim existed: the clear border was filled white and
+// stored as a JPEG, so it is gone as transparency. Cuts a plain white border off instead. Resolves
+// { value, trimmed }: the original string, untouched, when there was no white border to cut.
+function trimWhiteBorderDataUrl(dataUrl, quality = 0.85) {
+  return new Promise((resolve) => {
+    if (!dataUrl) { resolve({ value: dataUrl, trimmed: false }); return; }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const crop = findImageContentBounds(img, (r, g, b, a) => a > CLEAR_ALPHA && !(r >= WHITE_MIN && g >= WHITE_MIN && b >= WHITE_MIN));
+        // A sliver (NG SB in his 10-24 catalog has a 1 px white column) isn't visible on a case,
+        // and re-saving the JPEG for it would only cost quality. Trim only when some side loses
+        // at least 3 px and 1% of that side's length.
+        const cuts = [[crop.x, img.width], [img.width - crop.x - crop.w, img.width], [crop.y, img.height], [img.height - crop.y - crop.h, img.height]];
+        if (!cuts.some(([cut, len]) => cut >= Math.max(3, len * 0.01))) { resolve({ value: dataUrl, trimmed: false }); return; }
+        const canvas = document.createElement('canvas');
+        canvas.width = crop.w;
+        canvas.height = crop.h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, crop.w, crop.h);
+        ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
+        resolve({ value: canvas.toDataURL('image/jpeg', quality), trimmed: true });
+      } catch (e) {
+        resolve({ value: dataUrl, trimmed: false });
+      }
+    };
+    img.onerror = () => resolve({ value: dataUrl, trimmed: false });
     img.src = dataUrl;
   });
 }

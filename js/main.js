@@ -62,30 +62,43 @@
   // fix existed -- this is the one-time migration for that existing data, run on demand rather
   // than automatically on load (touching every image silently on every visit would be surprising,
   // and isn't needed once a catalog's photos are already small).
+  // Also trims the blank border off case photos (Andrew 2026-12-10): photos uploaded as transparent
+  // PNGs before the upload trim existed had their clear border filled white, so the box drew smaller
+  // than its case. Only photos that actually have a white border are re-saved.
   document.getElementById('btnRecompressPhotos').addEventListener('click', async () => {
-    if (!confirm('Re-compress every already-saved photo to a smaller size? Recommended if the app has felt slow or a save has failed -- large original photos are the likely cause. This can take a moment for a big catalog, and photos that are already small are left alone.')) {
+    if (!confirm('Re-compress every already-saved photo to a smaller size, and trim blank white borders off case photos so each box fills its case? Recommended if the app has felt slow, a save has failed, or a case photo shows a white frame. This can take a moment for a big catalog. Photos that are already small and have no border are left alone.')) {
       return;
     }
     let imagesProcessed = 0;
+    let imagesTrimmed = 0;
     let swatchesTouched = 0;
     let skippedAlreadySmall = 0;
     // A dataUrl under ~200KB is already close to what downscaleImageDataUrl itself produces --
     // skip it rather than re-compressing an already-small (possibly already-JPEG) image, since
     // JPEG re-encoding loses a little quality each time it's applied.
     const ALREADY_SMALL_THRESHOLD = 200_000;
-    async function recompressField(value) {
+    // keepAlpha: image panels keep their see-through areas (before 2026-12-10 this flattened a large
+    // panel to a JPEG with a white background).
+    async function recompressField(value, keepAlpha = false) {
       if (!value || value.length < ALREADY_SMALL_THRESHOLD) {
         if (value) skippedAlreadySmall++;
         return { value, changed: false };
       }
       imagesProcessed++;
-      return { value: await downscaleImageDataUrl(value), changed: true };
+      return { value: await downscaleImageDataUrl(value, 1000, 0.85, keepAlpha), changed: true };
+    }
+    // case photos: shrink if large, then cut any white border left from an old transparent upload
+    async function fixSwatchField(value) {
+      const shrunk = await recompressField(value);
+      const trim = await trimWhiteBorderDataUrl(shrunk.value);
+      if (trim.trimmed) imagesTrimmed++;
+      return { value: trim.value, changed: shrunk.changed || trim.trimmed };
     }
     for (const it of appState.itemTypes) {
       for (const sw of it.palette) {
-        const image = await recompressField(sw.image);
-        const sideImage = await recompressField(sw.sideImage);
-        const backImage = await recompressField(sw.backImage);
+        const image = await fixSwatchField(sw.image);
+        const sideImage = await fixSwatchField(sw.sideImage);
+        const backImage = await fixSwatchField(sw.backImage);
         if (image.changed || sideImage.changed || backImage.changed) {
           sw.image = image.value;
           sw.sideImage = sideImage.value;
@@ -102,7 +115,7 @@
     // and every save, so they matter just as much as swatch photos.
     for (const proj of appState.projects) {
       for (const panel of (proj.imagePanels || [])) {
-        const image = await recompressField(panel.dataUrl);
+        const image = await recompressField(panel.dataUrl, true);
         if (image.changed) {
           panel.dataUrl = image.value;
           swatchesTouched++;
@@ -114,9 +127,13 @@
     Cases.refresh();
     Grid.refresh();
     Viewer3D.refresh();
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const trimmedNote = imagesTrimmed > 0
+      ? ` Trimmed the white border off ${plural(imagesTrimmed, 'case photo', 'case photos')}.`
+      : ' No case photo had a white border to trim.';
     alert(imagesProcessed > 0
-      ? `Recompressed ${imagesProcessed} photo${imagesProcessed === 1 ? '' : 's'} across ${swatchesTouched} swatch${swatchesTouched === 1 ? '' : 'es'}/panel${swatchesTouched === 1 ? '' : 's'}. ${skippedAlreadySmall} photo${skippedAlreadySmall === 1 ? '' : 's'} ${skippedAlreadySmall === 1 ? 'was' : 'were'} already small enough and left alone.`
-      : `Nothing to recompress -- every photo (${skippedAlreadySmall}) is already a small size.`);
+      ? `Recompressed ${plural(imagesProcessed, 'photo', 'photos')} across ${swatchesTouched} swatch${swatchesTouched === 1 ? '' : 'es'}/panel${swatchesTouched === 1 ? '' : 's'}. ${skippedAlreadySmall} photo${skippedAlreadySmall === 1 ? '' : 's'} ${skippedAlreadySmall === 1 ? 'was' : 'were'} already small enough and left alone.${trimmedNote}`
+      : `Nothing to recompress -- every photo (${skippedAlreadySmall}) is already a small size.${trimmedNote}`);
   });
 
   // ---- Full backup / restore (everything: item types, cases, every project) ----
