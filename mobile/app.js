@@ -83,6 +83,7 @@ let pickerMode = null;   // { type: 'add', r } or { type: 'swap', r, i }
 let lastCount = 4;       // height a new column starts at
 let arUrl = null;
 let arFile = null;
+let recapFile = null;    // order recap picture, sent along with the AR file (recap.js)
 
 const $ = (id) => document.getElementById(id);
 
@@ -714,6 +715,18 @@ async function handleAr() {
     arUrl = URL.createObjectURL(blob);
     const safe = current.name.replace(/[^\w\- ]+/g, '').trim() || 'display';
     arFile = new File([blob], safe + '.usdz', { type: 'model/vnd.usdz+zip' });
+    // The order recap is drawn now, not on Send: Safari only opens the share sheet straight after a
+    // tap, and decoding the photos first could take long enough for it to refuse.
+    recapFile = null;
+    try {
+      const { buildRecap } = await import('./recap.js');
+      const lines = currentLines();
+      const size = isDesktop(current) ? current : layoutDisplay(current, casesById);
+      const png = await buildRecap(current, lines, orderTotals(lines, current), catalog, size);
+      recapFile = new File([png], safe + ' - order.png', { type: 'image/png' });
+    } catch (e) {
+      console.error(e); // the AR file still goes out on its own
+    }
     // Pinch to resize is left on (Andrew, 2026-11-29): Quick Look sometimes misjudges the floor and
     // the display looks the wrong size, so he needs to correct it. Double tap snaps back to 100%.
     // Totals are a sign inside the model (ar.js), not Quick Look's banner, which did not show.
@@ -727,10 +740,14 @@ async function handleAr() {
   }
 }
 
+// Shares the AR file and the order recap together (Andrew 2026-12-10), or the AR file alone if the
+// recap could not be drawn or this phone will not share two files at once.
 async function shareAr() {
   if (!arFile) return;
-  if (navigator.canShare && navigator.canShare({ files: [arFile] })) {
-    try { await navigator.share({ files: [arFile], title: current.name }); } catch (e) { /* user cancelled */ }
+  const can = (files) => !!(navigator.canShare && navigator.canShare({ files }));
+  const files = recapFile && can([arFile, recapFile]) ? [arFile, recapFile] : [arFile];
+  if (can(files)) {
+    try { await navigator.share({ files, title: current.name }); } catch (e) { /* user cancelled */ }
   } else {
     toast('Sharing files is not available in this browser.');
   }
