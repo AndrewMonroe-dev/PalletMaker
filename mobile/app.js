@@ -4,9 +4,11 @@
    Storage is IndexedDB, not localStorage: the catalog carries every case photo and would blow
    through localStorage's ~5 MB cap (the same cap that bit the desktop app). Two keys:
      catalog  -> { loadedAt, fileName, cases: [...], images: { key: dataUrl }, skipped }
-     displays -> [ display, ... ]  (format documented in layout.js) */
+     displays -> [ display, ... ]  (format documented in layout.js, and in desktop.js for the
+                 view-only displays "from desktop", which sit in the same list) */
 
 import { layoutDisplay, displayWarnings, countText, fmtIn, BOTA_UNITS, orderLines, orderTotals, unitsPerCase, catalogUnitCost, DEFAULT_UNIT_RETAIL, facesBack, isTwoSided } from './layout.js';
+import { isDesktop, importDesktopDisplays, desktopOrderLines, desktopWarnings } from './desktop.js';
 
 // ---------- storage ----------
 
@@ -152,12 +154,18 @@ async function handleCatalogFile(file) {
     if (!cat.cases.length) {
       throw new Error('That backup has no usable cases. Set up cases on the desktop first, then send a new Backup All file.');
     }
+    // the desktop's displays come along, replacing the last set (desktop.js). Their photos join the
+    // catalog's, so both are saved together.
+    const desk = importDesktopDisplays(backup, cat.images, displays);
     await kvSet('catalog', cat);
     setCatalog(cat);
+    displays = displays.filter(d => !isDesktop(d)).concat(desk);
+    await kvSet('displays', displays);
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     renderHome();
     toast(`Catalog loaded: ${cat.cases.length} case${cat.cases.length === 1 ? '' : 's'}` +
-      (cat.skipped ? `. ${cat.skipped} skipped (missing item type or size).` : '.'));
+      (cat.skipped ? `, ${cat.skipped} skipped (missing item type or size)` : '') +
+      `, ${desk.length} desktop display${desk.length === 1 ? '' : 's'}.`);
   } catch (e) {
     toast(e.message || String(e), 6000);
   } finally {
@@ -190,6 +198,7 @@ function newDisplay() {
 }
 
 function summary(d) {
+  if (isDesktop(d)) return `from desktop, ${d.stackCount} stack${d.stackCount === 1 ? '' : 's'}, ${countText(d)}`;
   const lay = layoutDisplay(d, casesById);
   const cols = d.rows.reduce((s, r) => s + r.length, 0);
   return `${isTwoSided(d) ? 'two-sided, ' : ''}${d.bota ? 'Bota, ' : ''}${d.pos ? 'POS sign, ' : ''}${d.rows.length} row${d.rows.length === 1 ? '' : 's'}, ${cols} column${cols === 1 ? '' : 's'}, ${countText(lay)}`;
@@ -247,6 +256,7 @@ function renderHome() {
   $('btnBack').hidden = true;
   $('btnRename').hidden = true;
   $('viewBuild').hidden = true;
+  $('viewDesk').hidden = true;
   $('buildBar').hidden = true;
   $('viewHome').hidden = false;
 
@@ -260,10 +270,11 @@ function renderHome() {
 
   const list = $('displayList');
   list.replaceChildren();
-  $('noDisplays').hidden = displays.length > 0;
+  const mine = displays.filter(d => !isDesktop(d));
+  $('noDisplays').hidden = mine.length > 0;
   // A card per display: 3D picture, name, summary, then Copy and Delete (Andrew 2026-11-28).
   // Tapping the picture or name opens the display for editing, as before.
-  for (const d of displays) {
+  for (const d of mine) {
     const canvas = el('canvas', { class: 'thumb', 'aria-hidden': 'true' });
     list.append(el('li', {},
       el('button', { class: 'open', onclick: () => openBuild(d) },
@@ -272,6 +283,20 @@ function renderHome() {
         el('button', { class: 'mini', text: 'Copy', onclick: () => copyDisplay(d) }),
         el('button', { class: 'mini danger', text: 'Delete', onclick: () => deleteDisplay(d) }))
     ));
+    drawThumb(canvas, d);
+  }
+
+  // Displays from the desktop (Andrew 2026-12-10): view only, no Copy or Delete, they come and go
+  // with the desktop on each catalog load.
+  const desk = displays.filter(isDesktop);
+  const deskList = $('deskList');
+  deskList.replaceChildren();
+  $('deskHead').hidden = !desk.length;
+  for (const d of desk) {
+    const canvas = el('canvas', { class: 'thumb', 'aria-hidden': 'true' });
+    deskList.append(el('li', {},
+      el('button', { class: 'open', onclick: () => openDesk(d) },
+        canvas, el('b', { text: d.name }), el('span', { text: summary(d) }))));
     drawThumb(canvas, d);
   }
 }
@@ -312,12 +337,35 @@ function openBuild(d) {
   current = d;
   $('header-logo').hidden = true; // room for long display names next to Back and Rename
   $('viewHome').hidden = true;
+  $('viewDesk').hidden = true;
   $('viewBuild').hidden = false;
   $('buildBar').hidden = false;
+  $('botaToggle').hidden = false;
   $('btnBack').hidden = false;
   $('btnRename').hidden = false;
   renderBuild();
   window.scrollTo(0, document.body.scrollHeight); // front row sits at the bottom
+}
+
+// A desktop display: its picture, size, AR and Order. Nothing to edit, so no Rename or Bota.
+function openDesk(d) {
+  current = d;
+  $('header-logo').hidden = true;
+  $('title').textContent = d.name;
+  $('viewHome').hidden = true;
+  $('viewBuild').hidden = true;
+  $('viewDesk').hidden = false;
+  $('buildBar').hidden = false;
+  $('botaToggle').hidden = true;
+  $('btnBack').hidden = false;
+  $('btnRename').hidden = true;
+  $('sizeText').textContent = `${fmtIn(d.width)} W × ${fmtIn(d.depth)} D × ${fmtIn(d.height)} H in\n${countText(d)}`;
+  $('sizeText').style.whiteSpace = 'pre-line';
+  $('btnAr').disabled = false;
+  $('btnOrder').disabled = !d.skus.length;
+  $('deskWarnings').replaceChildren(...desktopWarnings(d).map(t => el('div', { class: 'warn', text: t })));
+  drawThumb($('deskThumb'), d);
+  window.scrollTo(0, 0);
 }
 
 function renderBuild() {
@@ -576,8 +624,13 @@ function renderPos(lay) {
 
 const money = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
+// order lines for the open display, phone-built or from the desktop
+function currentLines() {
+  return isDesktop(current) ? desktopOrderLines(current) : orderLines(current, casesById);
+}
+
 function openOrder() {
-  const lines = orderLines(current, casesById);
+  const lines = currentLines();
   const box = $('orderLines');
   box.replaceChildren();
   for (const { c, cases } of lines) {
@@ -610,7 +663,7 @@ function openOrder() {
 }
 
 function renderOrderTotals() {
-  const lines = orderLines(current, casesById);
+  const lines = currentLines();
   const t = orderTotals(lines, current);
   const rows = [
     ['Total cases', String(t.cases)],

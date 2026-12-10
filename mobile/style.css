@@ -116,6 +116,11 @@ main {
 .display-list .open span { display: block; color: var(--text-dim); font-size: 0.8rem; margin-top: 2px; }
 .display-list .card-actions { display: flex; gap: 6px; margin-top: 8px; }
 .display-list .mini { flex: 1; padding: 6px 8px; min-height: 36px; font-size: 0.82rem; }
+.section-head { margin: 24px 2px 0; font-size: 1rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
+
+/* Desktop display view (Andrew 2026-12-10): picture, AR and Order only */
+.desk-thumb { display: block; width: 100%; max-width: 480px; margin: 0 auto 10px; aspect-ratio: 3 / 4; border-radius: var(--radius); }
+#deskWarnings .warn { color: var(--gold); font-size: 0.88rem; margin: 6px 2px; }
 
 /* Build */
 .side-label { text-align: center; font-size: 0.72rem; letter-spacing: 0.2em; color: var(--text-dim); margin: 6px 0; }

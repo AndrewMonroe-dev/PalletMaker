@@ -64,6 +64,9 @@
       <button id="btnNewDisplay" class="primary wide">+ New display</button>
       <ul id="displayList" class="display-list"></ul>
       <p id="noDisplays" class="dim center" hidden>No displays yet.</p>
+      <!-- Displays designed on the desktop, view only. Replaced each time the catalog is loaded. -->
+      <h2 id="deskHead" class="section-head" hidden>From desktop</h2>
+      <ul id="deskList" class="display-list"></ul>
       <div class="card catalog-info">
         <div id="catalogSummary" class="dim"></div>
         <button class="text-btn" data-action="load-catalog">Update catalog</button>
@@ -98,10 +101,17 @@
     <div class="side-label">FRONT</div>
     <div id="warnings"></div>
   </section>
+
+  <!-- A display from the desktop: picture, AR and Order only -->
+  <section id="viewDesk" hidden>
+    <canvas id="deskThumb" class="desk-thumb" aria-hidden="true"></canvas>
+    <p class="dim center">Designed on the desktop. Change it there, then Update catalog.</p>
+    <div id="deskWarnings"></div>
+  </section>
 </main>
 
 <footer id="buildBar" class="bar bottom" hidden>
-  <label class="toggle" title="3 open units on top of every stack">
+  <label id="botaToggle" class="toggle" title="3 open units on top of every stack">
     <input type="checkbox" id="chkBota">
     <span>Bota</span>
   </label>

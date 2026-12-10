@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { USDZExporter } from './vendor/three/examples/jsm/exporters/USDZExporter.js';
 import { layoutDisplay, orderLines, orderTotals } from './layout.js';
+import { isDesktop, desktopOrderLines } from './desktop.js';
 
 const IN = 0.0254; // inches to metres
 const TEX_MAX = 512;
@@ -52,12 +53,19 @@ export async function buildUsdz(display, catalog) {
   return new Blob([data], { type: 'model/vnd.usdz+zip' });
 }
 
+/* A display "from desktop" (desktop.js) arrives already placed: its boxes carry their own photos,
+   colour and turn `a`, and it may have image panels. Shaped here like layoutDisplay's result. */
+function desktopLayout(d) {
+  return { boxes: d.boxes, sign: null, panels: d.panels || [], width: d.width, depth: d.depth, height: d.height };
+}
+
 /* The display as a three.js scene in metres, shared by the AR file and the 3D pictures on the
    Displays screen (thumb.js). `totals` adds the totals sign (AR only). `cache` lets the pictures
    reuse photos, materials and shapes across displays: { textures, materials, geometries } Maps. */
 export async function buildScene(display, catalog, { totals = false, cache = null } = {}) {
   const casesById = new Map(catalog.cases.map(c => [c.id, c]));
-  const lay = layoutDisplay(display, casesById);
+  const desk = isDesktop(display);
+  const lay = desk ? desktopLayout(display) : layoutDisplay(display, casesById);
 
   const textures = cache ? cache.textures : new Map();     // image key -> Promise<Texture|null>
   const materials = cache ? cache.materials : new Map();   // key -> Material
@@ -94,18 +102,32 @@ export async function buildScene(display, catalog, { totals = false, cache = nul
 
   const scene = new THREE.Scene();
 
-  function addFace(geo, mat, x, y, z, rotX, rotY) {
+  function addFace(geo, mat, x, y, z, rotX, rotY, parent = scene) {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
     m.rotation.set(rotX, rotY, 0);
-    scene.add(m);
+    parent.add(m);
+  }
+
+  // A turned box or panel (desktop displays): its faces go in a group placed and turned as a whole.
+  // The exporter writes each face with its world position, so the group needs no entry of its own.
+  function turned(x, y, z, a) {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.y = a;
+    scene.add(g);
+    return g;
   }
 
   // No pallet: product stands straight on the floor (Andrew, 2026-11-27).
   for (const b of lay.boxes) {
-    const c = b.c; // photos and colour; size comes from the box (a case or a Bota unit)
+    // photos and colour: a phone box takes them from its catalog case, a desktop box carries its own.
+    // Size always comes from the box (a case, a Bota unit or a desktop loose unit).
+    const c = b.c || b;
     const w = b.w * IN, h = b.h * IN, d = b.d * IN;
-    const x = b.x * IN, y = b.y * IN, z = b.z * IN;
+    let x = b.x * IN, y = b.y * IN, z = b.z * IN;
+    let parent = scene;
+    if (b.a) { parent = turned(x, y, z, b.a); x = 0; y = 0; z = 0; }
     const [front, side, back, flat] = await Promise.all([
       material(c.front, c.color, b.w, b.h),
       material(c.side, c.color, b.d, b.h),
@@ -115,11 +137,23 @@ export async function buildScene(display, catalog, { totals = false, cache = nul
     // a row that faces the back (b.flip) shows its front photo to the back. Turning a box half round
     // swaps the two sides too, but both carry the same photo, so only front and back change.
     const [toFront, toBack] = b.flip ? [back, front] : [front, back];
-    addFace(plane(w, h), toFront, x, y, z + d / 2, 0, 0);             // front, faces +z
-    addFace(plane(w, h), toBack, x, y, z - d / 2, 0, Math.PI);        // back
-    addFace(plane(d, h), side, x + w / 2, y, z, 0, Math.PI / 2);      // right side
-    addFace(plane(d, h), side, x - w / 2, y, z, 0, -Math.PI / 2);     // left side
-    addFace(plane(w, d), flat, x, y + h / 2, z, -Math.PI / 2, 0);     // top
+    addFace(plane(w, h), toFront, x, y, z + d / 2, 0, 0, parent);             // front, faces +z
+    addFace(plane(w, h), toBack, x, y, z - d / 2, 0, Math.PI, parent);        // back
+    addFace(plane(d, h), side, x + w / 2, y, z, 0, Math.PI / 2, parent);      // right side
+    addFace(plane(d, h), side, x - w / 2, y, z, 0, -Math.PI / 2, parent);     // left side
+    addFace(plane(w, d), flat, x, y + h / 2, z, -Math.PI / 2, 0, parent);     // top
+  }
+
+  // Desktop image panels: upright pictures, cut out where the PNG is clear (same alphaTest fix as the
+  // POS sign below) and drawn as two one-sided faces back to back so they read from both sides.
+  for (const p of lay.panels || []) {
+    const tex = await loadTexture(p.dataUrl, 1024, p.flipH, p.flipV);
+    if (!tex) continue;
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, alphaTest: 0.5, roughness: 0.85, metalness: 0 });
+    const geo = new THREE.PlaneGeometry(p.w * IN, p.h * IN);
+    const g = turned(p.x * IN, p.y * IN, p.z * IN, p.a);
+    addFace(geo, mat, 0, 0, (SIGN_SPLIT / 2) * IN, 0, 0, g);
+    addFace(geo, mat, 0, 0, -(SIGN_SPLIT / 2) * IN, 0, Math.PI, g);
   }
 
   // POS sign: one upright face, see-through where the PNG is clear. Shrunk to 1024 px, not 512,
@@ -147,7 +181,7 @@ export async function buildScene(display, catalog, { totals = false, cache = nul
 
   // Totals sign, see SIGN_* above. Bottom edge on the floor, top edge SIGN_GAP in front of the display.
   if (totals && lay.boxes.length) {
-    const t = orderTotals(orderLines(display, casesById), display);
+    const t = orderTotals(desk ? desktopOrderLines(display) : orderLines(display, casesById), display);
     const w = Math.max(SIGN_MIN_W, lay.width);
     const tex = totalsTexture(t, w);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, roughness: 0.9, metalness: 0 });
@@ -161,8 +195,9 @@ export async function buildScene(display, catalog, { totals = false, cache = nul
   return { scene, lay };
 }
 
-// Decodes a stored photo and shrinks it onto a canvas, which the exporter accepts as-is.
-function loadTexture(dataUrl, max = TEX_MAX) {
+// Decodes a stored photo and shrinks it onto a canvas, which the exporter accepts as-is. flipH and
+// flipV mirror it on the canvas (desktop image panels), so no texture repeat or offset reaches the file.
+function loadTexture(dataUrl, max = TEX_MAX, flipH = false, flipV = false) {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -171,7 +206,10 @@ function loadTexture(dataUrl, max = TEX_MAX) {
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(img.width * s));
         canvas.height = Math.max(1, Math.round(img.height * s));
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        const g = canvas.getContext('2d');
+        g.translate(flipH ? canvas.width : 0, flipV ? canvas.height : 0);
+        g.scale(flipH ? -1 : 1, flipV ? -1 : 1);
+        g.drawImage(img, 0, 0, canvas.width, canvas.height);
         const tex = new THREE.CanvasTexture(canvas);
         tex.colorSpace = THREE.SRGBColorSpace; // written as sRGB, else colours look washed out
         resolve(tex);
