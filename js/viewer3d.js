@@ -1591,13 +1591,59 @@ const Viewer3D = (() => {
     return it ? { w: it.width, d: it.depth } : null;
   }
 
+  // ---- Seam lines (Andrew 2026-12-10, the phone's from 2026-11-28, mobile/ar.js EDGE_*) ----
+  // A face with no photo of its own used to be one flat colour, so stacked cases and units ran
+  // together into solid columns. Each such face (tops and bottoms always, a side or back without
+  // its own photo) now has a thin darker line round its edge, so where two boxes touch the two
+  // lines meet and show the seam. Faces with a photo are untouched. Used by the 3D view (so the
+  // Spec Sheet's 3D picture too) and the AR file.
+  const SEAM_IN = 0.12;        // line width in inches on each face
+  const SEAM_SHADE = 0.6;      // line colour = the box colour at 60% brightness
+  const SEAM_PX_PER_IN = 24;   // canvas resolution, lowered for big faces to stay within SEAM_MAX_PX
+  const SEAM_MAX_PX = 512;
+
+  function seamCanvas(color, wIn, hIn) {
+    const ppi = Math.min(SEAM_PX_PER_IN, SEAM_MAX_PX / Math.max(wIn, hIn, 0.01));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(8, Math.round(wIn * ppi));
+    canvas.height = Math.max(8, Math.round(hIn * ppi));
+    const g = canvas.getContext('2d');
+    g.fillStyle = color || '#888888';
+    const base = g.fillStyle; // the browser's own '#rrggbb' or 'rgba(...)' for any CSS colour
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(base);
+    const rgb = hex ? hex.slice(1).map(h => parseInt(h, 16)) : (base.match(/[\d.]+/g) || [136, 136, 136]).slice(0, 3).map(Number);
+    const line = Math.max(2, Math.round(SEAM_IN * ppi));
+    g.strokeStyle = `rgb(${rgb.map(v => Math.round(v * SEAM_SHADE)).join(',')})`;
+    g.lineWidth = line;
+    g.strokeRect(line / 2, line / 2, canvas.width - line, canvas.height - line);
+    return canvas;
+  }
+
+  // One texture per colour and face size, kept in the swatch texture cache so rebuilds reuse it
+  // and pruneTextureCache drops it once nothing on the floor uses it.
+  function getSeamTexture(color, wIn, hIn) {
+    const key = `seam:${color}:${wIn.toFixed(3)}x${hIn.toFixed(3)}`;
+    let tex = textureCache.get(key);
+    if (!tex) {
+      tex = new THREE.CanvasTexture(seamCanvas(color, wIn, hIn));
+      textureCache.set(key, tex);
+      cachedTextures.add(tex);
+      textureReady.set(key, Promise.resolve());
+    }
+    texturesUsedThisBuild.add(key);
+    return tex;
+  }
+
   function buildBoxMesh(width, height, depth, sw) {
     // The front photo's cached predominant color (sampled once at upload, storage.js) is the
     // fallback for every face without its own image -- top/bottom always, side/back if the swatch
     // didn't upload one. Reading the cached value replaces a per-box, per-rebuild canvas resample
     // of the decoded photo that ran once for every single box on the floor.
     const color = sw ? ((sw.image && sw.avgColor) || sw.color) : '#888888';
-    const flatMat = new THREE.MeshStandardMaterial({ color });
+    // a plain face with its seam line, the canvas laid out as the face's own u x v size
+    const seamMat = (wIn, hIn) => new THREE.MeshStandardMaterial({ map: getSeamTexture(color, wIn, hIn) });
+    const flatMat = seamMat(width, depth); // top and bottom
 
     // Plain stretch to fill the entire face -- BoxGeometry's default UV mapping already covers
     // each face 0..1, so the image fills every pixel with no cropping, at the cost of distorting
@@ -1605,13 +1651,13 @@ const Viewer3D = (() => {
     // applies to the optional side/back images below.
     const frontMat = (sw && sw.image)
       ? new THREE.MeshStandardMaterial({ map: getCachedTexture(sw.image) })
-      : flatMat;
+      : seamMat(width, height);
     const sideMat = (sw && sw.sideImage)
       ? new THREE.MeshStandardMaterial({ map: getCachedTexture(sw.sideImage) })
-      : flatMat;
+      : seamMat(depth, height);
     const backMat = (sw && sw.backImage)
       ? new THREE.MeshStandardMaterial({ map: getCachedTexture(sw.backImage) })
-      : flatMat;
+      : seamMat(width, height);
 
     // BoxGeometry material order: +X, -X, +Y, -Y, +Z, -Z. Front (largest grid-Y) maps to +Z,
     // back maps to -Z, left/right sides share the one uploaded side image (+X/-X).
@@ -2103,24 +2149,57 @@ const Viewer3D = (() => {
     return object;
   }
 
-  // One box mesh for the AR export -- same "front photo if the swatch has one, otherwise its flat
-  // color" idea as the live buildBoxMesh, but collapsed to a single material covering every face
-  // (AR here is about checking real-world scale/fit, not per-face photorealism, and USDZExporter
-  // only supports one material per mesh at all).
-  async function buildArBoxMesh(width, height, depth, sw) {
-    const mat = new THREE_AR.MeshStandardMaterial({ color: sw ? sw.color : 0x888888 });
-    if (sw && sw.image) {
-      const tex = await loadArTexture(sw.image);
-      // MeshStandardMaterial's color is a MULTIPLICATIVE tint over the map, not just a fallback
-      // for when there's no texture -- leaving it at the swatch's own base color (a saturated
-      // default red for a never-recolored swatch) tinted every photo red once a map was added.
-      // The live buildBoxMesh avoids this by never setting a color at all when there's a map
-      // (defaults to white); reset explicitly here since this material was already constructed
-      // with the swatch color above, for the no-photo fallback case.
-      if (tex) { mat.map = tex; mat.color.set(0xffffff); }
+  // One box for the AR export, built like the live buildBoxMesh and the phone's AR (Andrew
+  // 2026-12-10): front, side and back photos on their own faces, a plain face with its seam line
+  // everywhere else, top included. It used to be one material on every face, the front photo
+  // wrapped round all six, because USDZExporter takes only one material per mesh. So each face is
+  // its own plane (front, back, two sides, top, no bottom, as mobile/ar.js), all in one group in
+  // inches round the box centre; scaleForAr scales the group and its updateMatrixWorld carries the
+  // faces, and the exporters read each face's world matrix. Photos and plain faces are shared
+  // across the build (arBuild, reset in buildArExportScene) so the file holds each picture once.
+  let arBuild = null;
+
+  function arPhotoMaterial(dataUrl) {
+    if (!arBuild.mats.has('img:' + dataUrl)) {
+      arBuild.mats.set('img:' + dataUrl, loadArTexture(dataUrl).then(tex =>
+        tex ? new THREE_AR.MeshStandardMaterial({ color: 0xffffff, map: tex }) : null));
     }
-    const mesh = new THREE_AR.Mesh(new THREE_AR.BoxGeometry(width, height, depth), mat);
-    return mesh;
+    return arBuild.mats.get('img:' + dataUrl);
+  }
+
+  function arSeamMaterial(color, wIn, hIn) {
+    const key = `seam:${color}:${wIn.toFixed(3)}x${hIn.toFixed(3)}`;
+    if (!arBuild.mats.has(key)) {
+      const tex = new THREE_AR.CanvasTexture(seamCanvas(color, wIn, hIn));
+      tex.colorSpace = THREE_AR.SRGBColorSpace;
+      arBuild.mats.set(key, Promise.resolve(new THREE_AR.MeshStandardMaterial({ color: 0xffffff, map: tex })));
+    }
+    return arBuild.mats.get(key);
+  }
+
+  async function buildArBoxMesh(width, height, depth, sw) {
+    if (!arBuild) arBuild = { mats: new Map() };
+    const color = sw ? ((sw.image && sw.avgColor) || sw.color) : '#888888';
+    const face = async (dataUrl, wIn, hIn) => (dataUrl && await arPhotoMaterial(dataUrl)) || arSeamMaterial(color, wIn, hIn);
+    const [front, side, back, top] = await Promise.all([
+      face(sw && sw.image, width, height),
+      face(sw && sw.sideImage, depth, height),
+      face(sw && sw.backImage, width, height),
+      arSeamMaterial(color, width, depth)
+    ]);
+    const box = new THREE_AR.Group();
+    const add = (w, h, mat, x, y, z, rotX, rotY) => {
+      const m = new THREE_AR.Mesh(new THREE_AR.PlaneGeometry(w, h), mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rotX, rotY, 0);
+      box.add(m);
+    };
+    add(width, height, front, 0, 0, depth / 2, 0, 0);            // front, faces +z
+    add(width, height, back, 0, 0, -depth / 2, 0, Math.PI);      // back
+    add(depth, height, side, width / 2, 0, 0, 0, Math.PI / 2);   // right side
+    add(depth, height, side, -width / 2, 0, 0, 0, -Math.PI / 2); // left side
+    add(width, depth, top, 0, height / 2, 0, -Math.PI / 2, 0);   // top
+    return box;
   }
 
   // Mirrors addItemColumn's stacking math (grid.js/viewer3d.js's live version), adding each box
@@ -2179,6 +2258,7 @@ const Viewer3D = (() => {
 
   async function buildArExportScene() {
     if (!project) return null;
+    arBuild = { mats: new Map() };
     const exportScene = new THREE_AR.Scene();
 
     const floor = new THREE_AR.Mesh(
