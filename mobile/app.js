@@ -460,7 +460,7 @@ function renderBuild() {
       if (c) tile.append(photo(c), el('div', { class: 'nm', text: c.name }));
       else tile.append(el('div', { class: 'ph', text: 'Not in catalog' }), el('div', { class: 'nm', text: 'Tap to swap' }));
       tile.append(el('span', { class: 'ct', text: '×' + col.count }));
-      if (c && current.bota) tile.append(el('span', { class: 'bt', text: `+${BOTA_UNITS} units` }));
+      if (c && current.bota) tile.append(el('span', { class: 'bt', text: '+1 case on top' }));
       cols.append(tile);
     });
     cols.append(el('button', { class: 'add-tile', text: '+', 'aria-label': 'Add a column', onclick: () => openPicker({ type: 'add', r }) }));

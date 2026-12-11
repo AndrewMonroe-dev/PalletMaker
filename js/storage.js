@@ -58,6 +58,38 @@ function defaultState() {
   };
 }
 
+/* Bota switch (Andrew 2026-12-10, per project, the phone's Bota switch on the desktop): with
+   project.bota on, every stack topped by a case and with no units placed on it by hand gets 3 units
+   of that case's product on top, side by side at real unit size, centred on the case and flush
+   with its front (local +y, the side the front photo faces). They are not stored: the Grid, 3D
+   Viewer, AR file, Spec Sheet, tally and the phone's desktop import all draw and count them from
+   here (mobile/desktop.js has the same math). Each set of 3 counts as one whole case of that product
+   (caseShare 1/3 per unit), whatever the product's units per case. Units placed by hand on a stack
+   replace its set. Hand-placed units stopped stacking on case tops 3/4 into a big display on
+   Andrew's work computer, cause unknown until that project is seen. */
+const BOTA_UNITS = 3;
+
+function autoBotaToppers(project, stack) {
+  if (!project || !project.bota || !stack || (stack.toppers && stack.toppers.length) || !stack.items || !stack.items.length) return [];
+  const top = stack.items[stack.items.length - 1];
+  if (top.kind !== 'case') return [];
+  const c = Cases.getCase(top.caseId);
+  const it = c ? ItemTypes.getItemType(c.itemTypeId) : null;
+  if (!it || !(it.width > 0) || !(it.depth > 0) || !(it.height > 0)) return [];
+  const x0 = (stack.footprintW - BOTA_UNITS * it.width) / 2;
+  return Array.from({ length: BOTA_UNITS }, (_, j) => ({
+    id: `auto_${stack.id}_${j}`, auto: true,
+    dx: x0 + j * it.width, dy: stack.footprintD - it.depth,
+    footprintW: it.width, footprintD: it.depth,
+    items: [{ kind: 'unit', itemTypeId: c.itemTypeId, swatchId: c.swatchId, caseId: null, caseShare: 1 / BOTA_UNITS }]
+  }));
+}
+
+// What sits on a stack: the units placed by hand, else the Bota set (none when the switch is off).
+function stackToppers(project, stack) {
+  return (stack.toppers && stack.toppers.length) ? stack.toppers : autoBotaToppers(project, stack);
+}
+
 function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }

@@ -772,3 +772,7 @@ html:not(.no-splash):not(.logo-ready) .header-logo { visibility: hidden; animati
 @keyframes pm-reveal { to { visibility: visible; } }
 @keyframes pm-splash-out { to { opacity: 0; visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { .splash { display: none; } }
+
+/* Bota switch on the Grid (Andrew 2026-12-10) and the units it puts on top, which can't be clicked */
+.grid-bota-toggle { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 0.85rem; color: var(--text-dim); cursor: pointer; }
+.grid-topper.auto-topper { border-style: dashed; opacity: 0.9; }

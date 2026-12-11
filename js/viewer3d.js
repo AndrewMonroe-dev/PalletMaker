@@ -733,7 +733,7 @@ const Viewer3D = (() => {
   function computeStackTotalHeight(stack) {
     const baseHeight = stack.items.reduce((sum, item) => sum + getItemHeight(item), 0);
     let maxTopperHeight = 0;
-    (stack.toppers || []).forEach(t => {
+    stackToppers(project, stack).forEach(t => {
       const th = t.items.reduce((sum, item) => sum + getItemHeight(item), 0);
       maxTopperHeight = Math.max(maxTopperHeight, th);
     });
@@ -1527,7 +1527,7 @@ const Viewer3D = (() => {
     // rigidly with it -- same transform used for their 2D counterpart in grid.js. Tagged with the
     // PARENT stack's id (not a separate topper id) so clicking a topper box selects/rotates the
     // whole stack it rides on, matching how toppers have no independent rotation in the data model.
-    (stack.toppers || []).forEach(topper => {
+    stackToppers(project, stack).forEach(topper => {
       const offsetX = topper.dx + topper.footprintW / 2 - stack.footprintW / 2;
       const offsetY = topper.dy + topper.footprintD / 2 - stack.footprintD / 2;
       const a = (positionAngle * Math.PI) / 180;
@@ -2147,7 +2147,7 @@ const Viewer3D = (() => {
     // Same position-vs-facing split as the live addStackMeshes.
     const faceAngle = stackFacingAngle(stack, positionAngle);
     const baseHeight = await buildArItemColumn(exportScene, stack.items, centerGridX, centerGridY, faceAngle, 0, stack.footprintW, stack.footprintD);
-    for (const topper of (stack.toppers || [])) {
+    for (const topper of stackToppers(project, stack)) {
       const offsetX = topper.dx + topper.footprintW / 2 - stack.footprintW / 2;
       const offsetY = topper.dy + topper.footprintD / 2 - stack.footprintD / 2;
       const a = (positionAngle * Math.PI) / 180;

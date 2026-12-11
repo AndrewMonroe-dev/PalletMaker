@@ -129,9 +129,14 @@ export function displayWarnings(lay) {
   return out;
 }
 
+/* Everything reads in whole cases (Andrew 2026-12-10, was "12 cases + 36 units"): the 3 Bota units
+   on a column are one more case, as on the Order screen. A desktop display counts its order lines,
+   which already round each product up to whole cases (desktop.js). */
 export function countText(lay) {
-  const cases = `${lay.caseCount} case${lay.caseCount === 1 ? '' : 's'}`;
-  return lay.unitCount ? `${cases} + ${lay.unitCount} units` : cases;
+  const n = Array.isArray(lay.skus)
+    ? lay.skus.reduce((sum, s) => sum + s.cases, 0)
+    : lay.caseCount + Math.ceil((lay.unitCount || 0) / BOTA_UNITS);
+  return `${n} case${n === 1 ? '' : 's'}`;
 }
 
 export function fmtIn(n) {

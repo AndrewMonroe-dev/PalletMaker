@@ -66,6 +66,14 @@ const Grid = (() => {
       render();
     });
     document.getElementById('btnDuplicateProject').addEventListener('click', handleDuplicateProject);
+    document.getElementById('chkGridBota').addEventListener('change', (e) => {
+      if (!project) return;
+      pushUndo(snapshotProject());
+      project.bota = e.target.checked;
+      e.target.blur(); // so Space can't flip it again and Grid keys work straight away
+      saveState(state);
+      render();
+    });
     document.getElementById('btnDeleteProject').addEventListener('click', handleDeleteProject);
     document.getElementById('btnExportProject').addEventListener('click', handleExportProject);
     document.getElementById('btnImportProject').addEventListener('change', handleImportProject);
@@ -93,8 +101,7 @@ const Grid = (() => {
     window.addEventListener('blur', cancelActiveDrag);
     window.addEventListener('keydown', handleGridKey);
     window.addEventListener('keydown', (e) => {
-      const tag = (e.target.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (isTypingTarget(e.target)) return;
       if (!(e.ctrlKey || e.metaKey)) return;
       if (e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
       else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
@@ -353,6 +360,7 @@ const Grid = (() => {
     document.getElementById('gridProjectName').textContent = project.name;
     document.getElementById('gridProjectDims').textContent =
       `${project.footprintWidth}"W x ${project.footprintDepth}"D floor`;
+    document.getElementById('chkGridBota').checked = !!project.bota;
 
     renderPalette();
     renderPalletList();
@@ -588,6 +596,7 @@ const Grid = (() => {
     ungroupedStacks.forEach(stack => {
       canvas.appendChild(buildStackEl(stack));
       stack.toppers.forEach(topper => canvas.appendChild(buildTopperEl(stack, topper)));
+      autoBotaToppers(project, stack).forEach(topper => canvas.appendChild(markAuto(buildTopperEl(stack, topper))));
       // Appended last (after this stack's own toppers) so it paints on top of them in DOM order,
       // matching its z-index -- see buildStackGrabHandleEl's comment.
       const grabHandle = buildStackGrabHandleEl(stack);
@@ -601,10 +610,20 @@ const Grid = (() => {
       members.forEach(({ stack, worldCenter }) => {
         canvas.appendChild(buildGroupMemberEl(group, stack, worldCenter));
         stack.toppers.forEach(topper => canvas.appendChild(buildGroupTopperEl(group, stack, worldCenter, topper)));
+        autoBotaToppers(project, stack).forEach(topper => canvas.appendChild(markAuto(buildGroupTopperEl(group, stack, worldCenter, topper))));
       });
       const handle = buildRotateHandleEl(group, members);
       if (handle) canvas.appendChild(handle);
     });
+  }
+
+  // Bota units (autoBotaToppers in storage.js) are drawn like units placed by hand but can't be
+  // clicked or dragged: clicks go through to the case under them.
+  function markAuto(el) {
+    el.classList.add('auto-topper');
+    el.classList.remove('selected', 'multi-selected');
+    el.style.pointerEvents = 'none';
+    return el;
   }
 
   function buildStackEl(stack) {
@@ -2638,12 +2657,19 @@ const Grid = (() => {
     multiSelectIds.clear(); multiSelectTopperKeys.clear();
   }
 
+  // Keys belong to a box being typed in. A checkbox (the Bota switch) or button keeps focus after a
+  // click, and the Grid's mousedown handlers stop clicks on the floor from taking it away, so those
+  // must not swallow the Grid's keys.
+  function isTypingTarget(t) {
+    const tag = ((t && t.tagName) || '').toLowerCase();
+    if (tag === 'input') return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes((t.type || '').toLowerCase());
+    return tag === 'textarea' || tag === 'select' || !!(t && t.isContentEditable);
+  }
+
   function gridKeysActive(e) {
     const tab = document.getElementById('tab-grid');
     if (!tab || !tab.classList.contains('active') || !project || creatingNew || dragOp) return false;
-    const t = e.target;
-    const tag = ((t && t.tagName) || '').toLowerCase();
-    return !(tag === 'input' || tag === 'textarea' || tag === 'select' || (t && t.isContentEditable));
+    return !isTypingTarget(e.target);
   }
 
   function handleGridKey(e) {
@@ -3284,6 +3310,13 @@ const Grid = (() => {
     detail.appendChild(countRow);
     detail.appendChild(itemsList);
 
+    if (autoBotaToppers(project, stack).length) {
+      const botaRow = document.createElement('div');
+      botaRow.className = 'sel-row';
+      botaRow.innerHTML = `<span>Bota units on top</span><strong>${BOTA_UNITS} (counted as 1 case)</strong>`;
+      detail.appendChild(botaRow);
+    }
+
     if (hasToppers) {
       const toppersHeader = document.createElement('div');
       toppersHeader.className = 'sel-row';
@@ -3398,7 +3431,7 @@ const Grid = (() => {
     const items = [];
     project.stacks.forEach(stack => {
       items.push(...stack.items);
-      (stack.toppers || []).forEach(topper => items.push(...topper.items));
+      stackToppers(project, stack).forEach(topper => items.push(...topper.items));
     });
     return items;
   }
@@ -3452,9 +3485,11 @@ const Grid = (() => {
         const costPerUnit = it.unitsPerCase > 0 ? it.costPerCase / it.unitsPerCase : 0;
         const marginFraction = Math.min(Math.max(it.marginPct, 0), 99.99) / 100;
         const retailPerUnit = marginFraction < 1 ? costPerUnit / (1 - marginFraction) : 0;
-        row.totalUnits += 1;
-        row.cost += costPerUnit;
-        row.revenue += retailPerUnit;
+        // a Bota unit is a third of a whole case, whatever the units per case (autoBotaToppers)
+        const n = item.caseShare && it.unitsPerCase > 0 ? it.unitsPerCase * item.caseShare : 1;
+        row.totalUnits += n;
+        row.cost += costPerUnit * n;
+        row.revenue += retailPerUnit * n;
       }
     });
 
@@ -3566,7 +3601,7 @@ const Grid = (() => {
     // with -- and only fall back to "Item - Swatch" for a product that never got a case built.
     const namedCase = Cases.getAll().find(c => c.itemTypeId === it.id && c.swatchId === item.swatchId);
     const name = namedCase ? namedCase.name : `${it.name} - ${sw ? sw.name : '?'}`;
-    return { key: `sku-${it.id}-${item.swatchId}`, name, caseFraction: it.unitsPerCase > 0 ? 1 / it.unitsPerCase : 1, color: getSwatchFlatColor(sw) };
+    return { key: `sku-${it.id}-${item.swatchId}`, name, caseFraction: item.caseShare || (it.unitsPerCase > 0 ? 1 / it.unitsPerCase : 1), color: getSwatchFlatColor(sw) };
   }
 
   // Every top-level stack (grouped or not) with its floor center and rotation, plus a per-SKU case
@@ -3576,7 +3611,7 @@ const Grid = (() => {
     const list = [];
     function add(stack, cx, cy, angle) {
       const perSku = {};
-      [...stack.items, ...(stack.toppers || []).flatMap(t => t.items)].forEach(item => {
+      [...stack.items, ...stackToppers(project, stack).flatMap(t => t.items)].forEach(item => {
         const sku = specSheetItemSku(item);
         if (!perSku[sku.key]) perSku[sku.key] = { key: sku.key, name: sku.name, color: sku.color, cases: 0 };
         perSku[sku.key].cases += sku.caseFraction;

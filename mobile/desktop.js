@@ -55,6 +55,24 @@ function itemSize(item, ix) {
   return it ? { w: it.width, d: it.depth, h: it.height } : null;
 }
 
+/* The desktop's Bota switch (project.bota, js/storage.js autoBotaToppers, Andrew 2026-12-10): a
+   stack topped by a case, with no units placed on it by hand, gets 3 units of that product on top,
+   side by side, centred, flush with the front. Each unit is a third of a whole case (caseShare). */
+const BOTA_UNITS = 3;
+function autoBota(project, s, ix) {
+  if (!project.bota || (s.toppers && s.toppers.length) || !s.items || !s.items.length) return [];
+  const top = s.items[s.items.length - 1];
+  if (top.kind !== 'case') return [];
+  const c = ix.cases.get(top.caseId);
+  const it = c ? ix.itemTypes.get(c.itemTypeId) : null;
+  if (!it || !(it.width > 0) || !(it.depth > 0) || !(it.height > 0)) return [];
+  const x0 = (s.footprintW - BOTA_UNITS * it.width) / 2;
+  return Array.from({ length: BOTA_UNITS }, (_, j) => ({
+    dx: x0 + j * it.width, dy: s.footprintD - it.depth, footprintW: it.width, footprintD: it.depth,
+    items: [{ kind: 'unit', itemTypeId: c.itemTypeId, swatchId: c.swatchId, caseShare: 1 / BOTA_UNITS }]
+  }));
+}
+
 /* Turns one desktop project into a phone display record, or null when nothing is placed in it.
    `images` is the phone catalog's image store: swatch photos used here are added to it under the
    same keys buildCatalog uses (swatch id + face), so a photo shared with a case is stored once. */
@@ -115,7 +133,7 @@ export function convertProject(project, ix, images, importedAt) {
       it = ix.itemTypes.get(item.itemTypeId);
       if (!it) { missing++; return; }
       swatchId = item.swatchId;
-      units = 1;
+      units = item.caseShare && Number(it.unitsPerCase) > 0 ? Number(it.unitsPerCase) * item.caseShare : 1;
     }
     const id = it.id + '|' + swatchId;
     let s = skus.get(id);
@@ -143,7 +161,8 @@ export function convertProject(project, ix, images, importedAt) {
     const base = column(s.items, cx, cy, faceDeg, 0, s.footprintW, s.footprintD);
     const a = (positionDeg * Math.PI) / 180;
     const cos = Math.cos(a), sin = Math.sin(a);
-    for (const t of s.toppers || []) {
+    const toppers = (s.toppers && s.toppers.length) ? s.toppers : autoBota(project, s, ix);
+    for (const t of toppers) {
       const ox = t.dx + t.footprintW / 2 - s.footprintW / 2;
       const oy = t.dy + t.footprintD / 2 - s.footprintD / 2;
       column(t.items, cx + ox * cos - oy * sin, cy + ox * sin + oy * cos, faceDeg, base, t.footprintW, t.footprintD);
