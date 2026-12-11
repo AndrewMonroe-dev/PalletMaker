@@ -71,6 +71,12 @@
         <div id="catalogSummary" class="dim"></div>
         <button class="text-btn" data-action="load-catalog">Update catalog</button>
       </div>
+      <!-- Phone displays live only on this phone: a file copy, in case the Home Screen icon is deleted -->
+      <div class="card catalog-info backup-info">
+        <div class="dim">Phone displays live only on this phone. Save a copy to Files now and then.</div>
+        <button id="btnSaveDisplays" class="text-btn">Save my displays</button>
+        <button id="btnRestoreDisplays" class="text-btn">Restore</button>
+      </div>
     </div>
   </section>
 
@@ -122,6 +128,7 @@
 
 <input type="file" id="fileCatalog" hidden>
 <input type="file" id="filePos" accept="image/png,image/*" hidden>
+<input type="file" id="fileRestore" hidden>
 
 <!-- Column sheet -->
 <div id="colSheet" class="sheet-backdrop" hidden>

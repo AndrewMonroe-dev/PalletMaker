@@ -98,6 +98,8 @@ main {
 .steps li { margin-bottom: 6px; }
 .catalog-info { margin-top: 20px; display: flex; align-items: center; gap: 10px; }
 .catalog-info .dim { flex: 1; }
+.backup-info { margin-top: 10px; flex-wrap: wrap; }
+.backup-info .dim { flex-basis: 100%; }
 
 /* Display list */
 /* Display cards: 2 across on a phone, picture on top (Andrew 2026-11-28) */

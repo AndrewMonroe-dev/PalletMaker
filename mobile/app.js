@@ -77,6 +77,8 @@ function kvSet(key, value) {
 let catalog = null;
 let casesById = new Map();
 let displays = [];
+let displaysRead = false;    // true once the saved list has been read (see ensureDisplays)
+const deletedIds = new Set(); // deleted this session, so a late read can't bring them back
 let current = null;      // the display open on the build screen
 let colEdit = null;      // { r, i } column open in the sheet
 let pickerMode = null;   // { type: 'add', r } or { type: 'swap', r, i }
@@ -140,9 +142,55 @@ function setCatalog(cat) {
   casesById = new Map(cat ? cat.cases.map(c => [c.id, c]) : []);
 }
 
+// Same name and same item type and pack: how a remade case is recognised (keepPhoneDisplayCases).
+function caseKey(c) {
+  return (c.name + '|' + c.sub).toLowerCase();
+}
+
+/* Phone displays remember each column by the desktop's case id. A new Backup All can carry new ids
+   for the same cases (deleted and made again, or a backup from another browser or computer), and
+   that blanked every phone display Andrew had on 2026-12-10. So on every catalog load, and on
+   Restore displays: a column whose case id is not in `cat` is matched to the case with the same
+   name, item type and pack. A case that matches nothing is kept in `cat`, with its photos, for those
+   displays only (kept: true, left out of the case list). `from` is where the columns' cases came
+   from: the catalog being replaced, or a saved displays file. Changes `list` and `cat` in place. */
+function keepPhoneDisplayCases(list, cat, from) {
+  const byId = new Map(cat.cases.map(c => [c.id, c]));
+  const byName = new Map();
+  for (const c of cat.cases) if (!c.kept && !byName.has(caseKey(c))) byName.set(caseKey(c), c);
+  const fromById = new Map((from.cases || []).map(c => [c.id, c]));
+  let relinked = 0, kept = 0;
+  for (const d of list) {
+    if (isDesktop(d) || !Array.isArray(d.rows)) continue;
+    for (const row of d.rows) for (const col of row) {
+      if (byId.has(col.caseId)) continue;
+      const old = fromById.get(col.caseId);
+      if (!old) continue; // already missing before this load, nothing to go on
+      const match = byName.get(caseKey(old));
+      if (match) { col.caseId = match.id; relinked++; continue; }
+      const k = { ...old, kept: true };
+      for (const [face, letter] of [['front', 'f'], ['side', 's'], ['back', 'b']]) {
+        const url = old[face] && from.images && from.images[old[face]];
+        k[face] = url ? 'kept.' + old.id + '.' + letter : null;
+        if (url) cat.images[k[face]] = url;
+      }
+      cat.cases.push(k);
+      byId.set(k.id, k);
+      kept++;
+    }
+  }
+  return { relinked, kept };
+}
+
+function keptText(r) {
+  return (r.relinked ? `, ${r.relinked} column${r.relinked === 1 ? '' : 's'} reconnected by name` : '') +
+    (r.kept ? `, ${r.kept} case${r.kept === 1 ? '' : 's'} kept for your phone displays` : '');
+}
+
 async function handleCatalogFile(file) {
   busy('Reading catalog...');
   try {
+    await ensureDisplays();
     const text = await file.text();
     let backup;
     try { backup = JSON.parse(text); } catch (e) {
@@ -158,6 +206,7 @@ async function handleCatalogFile(file) {
     // the desktop's displays come along, replacing the last set (desktop.js). Their photos join the
     // catalog's, so both are saved together.
     const desk = importDesktopDisplays(backup, cat.images, displays);
+    const keep = keepPhoneDisplayCases(displays, cat, catalog || { cases: [], images: {} });
     await kvSet('catalog', cat);
     setCatalog(cat);
     displays = displays.filter(d => !isDesktop(d)).concat(desk);
@@ -166,7 +215,7 @@ async function handleCatalogFile(file) {
     renderHome();
     toast(`Catalog loaded: ${cat.cases.length} case${cat.cases.length === 1 ? '' : 's'}` +
       (cat.skipped ? `, ${cat.skipped} skipped (missing item type or size)` : '') +
-      `, ${desk.length} desktop display${desk.length === 1 ? '' : 's'}.`);
+      `, ${desk.length} desktop display${desk.length === 1 ? '' : 's'}` + keptText(keep) + '.', keep.relinked || keep.kept ? 6000 : 3500);
   } catch (e) {
     toast(e.message || String(e), 6000);
   } finally {
@@ -176,8 +225,32 @@ async function handleCatalogFile(file) {
 
 // ---------- displays ----------
 
+const READ_FAIL = 'Your saved displays could not be read. Close PalletMaker fully and reopen it. Nothing was changed.';
+
+/* The saved list is read once when the app opens (start). If that read failed, the list in memory
+   is not the whole story, and saving it would write over every display on the phone. So every save
+   and every catalog load comes through here first: until the saved list has been read, it is read
+   again and merged in. If it still can't be read, nothing is saved (READ_FAIL). Returns how many
+   saved displays were brought back into the list. */
+async function ensureDisplays() {
+  if (displaysRead) return 0;
+  let saved;
+  try { saved = (await kvGet('displays')) || []; } catch (e) { throw new Error(READ_FAIL); }
+  if (displaysRead) return 0;
+  const have = new Set(displays.map(d => d.id));
+  const back = saved.filter(d => d && !have.has(d.id) && !deletedIds.has(d.id));
+  displays.push(...back);
+  displaysRead = true;
+  return back.length;
+}
+
 function saveDisplays() {
-  kvSet('displays', displays).catch(e => toast('Could not save: ' + (e && e.message ? e.message : e), 6000));
+  ensureDisplays()
+    .then(back => {
+      if (back && !$('viewHome').hidden) renderHome();
+      return kvSet('displays', displays);
+    })
+    .catch(e => toast(e && e.message === READ_FAIL ? READ_FAIL : 'Could not save: ' + (e && e.message ? e.message : e), 6000));
 }
 
 function touch() {
@@ -267,7 +340,9 @@ function renderHome() {
   if (!catalog) return;
 
   const when = new Date(catalog.loadedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-  $('catalogSummary').textContent = `${catalog.cases.length} cases, loaded ${when}`;
+  const keptN = catalog.cases.filter(c => c.kept).length;
+  $('catalogSummary').textContent = `${catalog.cases.length - keptN} cases, loaded ${when}` +
+    (keptN ? `, ${keptN} more kept for your phone displays` : '');
 
   const list = $('displayList');
   list.replaceChildren();
@@ -327,6 +402,7 @@ function copyDisplay(d) {
 
 function deleteDisplay(d) {
   if (!confirm(`Delete "${d.name}"? This cannot be undone.`)) return;
+  deletedIds.add(d.id);
   displays = displays.filter(x => x !== d);
   saveDisplays();
   renderHome();
@@ -525,7 +601,8 @@ function renderPicker() {
   const q = $('pickerSearch').value.trim().toLowerCase();
   const grid = $('pickerGrid');
   grid.replaceChildren();
-  const hits = catalog.cases.filter(c => !q || (c.name + ' ' + c.sub).toLowerCase().includes(q));
+  // cases kept only for older phone displays (kept: true) are not offered for new columns
+  const hits = catalog.cases.filter(c => !c.kept && (!q || (c.name + ' ' + c.sub).toLowerCase().includes(q)));
   for (const c of hits) {
     grid.append(el('button', { class: 'pick-tile', onclick: () => pick(c) },
       photo(c), el('div', { class: 'nm', text: c.name }), el('div', { class: 'sb', text: c.sub })));
@@ -753,6 +830,74 @@ async function shareAr() {
   }
 }
 
+// ---------- save and restore phone displays (Andrew 2026-12-10) ----------
+
+/* Phone displays live only in this app's storage, which iOS erases if the Home Screen icon is
+   deleted. "Save my displays" writes them to one file, with every case they use and its photos, so
+   "Restore displays" can bring them back on a fresh install or another phone, whatever catalog it
+   has (keepPhoneDisplayCases does the matching). */
+function saveDisplaysFile() {
+  if (!displaysRead) { toast(READ_FAIL, 6000); return; }
+  const mine = displays.filter(d => !isDesktop(d));
+  if (!mine.length) { toast('No phone displays to save yet.'); return; }
+  const used = new Map();
+  const images = {};
+  for (const d of mine) for (const row of d.rows) for (const col of row) {
+    const c = casesById.get(col.caseId);
+    if (!c || used.has(c.id)) continue;
+    used.set(c.id, c);
+    for (const face of ['front', 'side', 'back']) if (c[face] && catalog.images[c[face]]) images[c[face]] = catalog.images[c[face]];
+  }
+  const data = { kind: 'palletmaker-phone-displays', version: 1, savedAt: new Date().toISOString(), displays: mine, cases: [...used.values()], images };
+  const date = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, local
+  const file = new File([JSON.stringify(data)], `PalletMaker phone displays ${date}.json`, { type: 'application/json' });
+  // Straight from the tap, no waiting first: Safari only opens the share sheet right after a tap.
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: 'PalletMaker phone displays' }).catch(() => { /* cancelled */ });
+  } else {
+    const a = el('a', { href: URL.createObjectURL(file), download: file.name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+}
+
+async function handleRestoreFile(file) {
+  busy('Restoring displays...');
+  try {
+    await ensureDisplays();
+    let data;
+    try { data = JSON.parse(await file.text()); } catch (e) { data = null; }
+    if (!data || data.kind !== 'palletmaker-phone-displays' || !Array.isArray(data.displays)) {
+      throw new Error(data && Array.isArray(data.itemTypes)
+        ? 'That is a desktop Backup All file. Use Update catalog for it.'
+        : 'That file is not a saved PalletMaker phone displays file.');
+    }
+    const incoming = data.displays.filter(d => d && d.id && !isDesktop(d) && Array.isArray(d.rows));
+    if (!incoming.length) throw new Error('That file has no displays in it.');
+    const cat = { ...catalog, cases: catalog.cases.slice(), images: { ...catalog.images } };
+    const keep = keepPhoneDisplayCases(incoming, cat, { cases: data.cases || [], images: data.images || {} });
+    // A display already on the phone (same id) is replaced by the file's copy, the rest are added.
+    let added = 0, replaced = 0;
+    for (const d of incoming) {
+      deletedIds.delete(d.id);
+      const i = displays.findIndex(x => x.id === d.id);
+      if (i >= 0) { displays[i] = d; replaced++; } else { displays.push(d); added++; }
+    }
+    await kvSet('catalog', cat);
+    setCatalog(cat);
+    await kvSet('displays', displays);
+    renderHome();
+    toast(`Restored ${incoming.length} display${incoming.length === 1 ? '' : 's'}` +
+      (replaced ? ` (${added} added, ${replaced} replaced)` : '') + keptText(keep) + '.', 6000);
+  } catch (e) {
+    toast(e.message || String(e), 6000);
+  } finally {
+    busy(null);
+  }
+}
+
 // ---------- wiring ----------
 
 function bind() {
@@ -762,6 +907,13 @@ function bind() {
     const f = e.target.files[0];
     e.target.value = '';
     if (f) handleCatalogFile(f);
+  });
+  $('btnSaveDisplays').addEventListener('click', saveDisplaysFile);
+  $('btnRestoreDisplays').addEventListener('click', () => $('fileRestore').click());
+  $('fileRestore').addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) handleRestoreFile(f);
   });
   $('btnHideHint').addEventListener('click', () => {
     try { localStorage.setItem('pm_mobile_hint', '1'); } catch (e) { /* private mode */ }
@@ -840,9 +992,15 @@ async function start() {
   bind();
   try {
     setCatalog((await kvGet('catalog')) || null);
-    displays = (await kvGet('displays')) || [];
   } catch (e) {
     toast('This browser blocked saved data. Nothing will be kept. ' + (e && e.message ? e.message : ''), 8000);
+  }
+  // Read on its own: if it fails, ensureDisplays tries again before anything is saved over it.
+  try {
+    displays = (await kvGet('displays')) || [];
+    displaysRead = true;
+  } catch (e) {
+    toast(READ_FAIL, 8000);
   }
   renderHome();
   if ('serviceWorker' in navigator && window.isSecureContext) {
