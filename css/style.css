@@ -319,6 +319,7 @@ legend { padding: 0 6px; color: var(--text-dim); font-size: 0.8rem; }
 .btn-danger { background: var(--danger); color: white; }
 .btn-danger:hover { background: var(--danger-hover); }
 .btn-danger.hidden { display: none; }
+#btnDuplicateCase.hidden { display: none; }
 
 .warning-text {
   color: #e0a95e;

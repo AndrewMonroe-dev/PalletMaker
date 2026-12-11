@@ -27,6 +27,7 @@ const Cases = (() => {
     });
     document.getElementById('caseForm').addEventListener('submit', handleSubmit);
     document.getElementById('btnDeleteCase').addEventListener('click', handleDelete);
+    document.getElementById('btnDuplicateCase').addEventListener('click', handleDuplicate);
 
     document.getElementById('cItemType').addEventListener('change', () => {
       populateSwatchOptions();
@@ -262,6 +263,7 @@ const Cases = (() => {
     showForm();
     document.getElementById('caseFormTitle').textContent = 'Edit Case';
     document.getElementById('btnDeleteCase').classList.remove('hidden');
+    document.getElementById('btnDuplicateCase').classList.remove('hidden');
     editingId = id;
   }
 
@@ -276,6 +278,7 @@ const Cases = (() => {
     document.getElementById('caseForm').reset();
     document.getElementById('caseFormTitle').textContent = 'New Case';
     document.getElementById('btnDeleteCase').classList.add('hidden');
+    document.getElementById('btnDuplicateCase').classList.add('hidden');
     document.getElementById('caseDetailEmpty').classList.add('hidden');
     populateItemTypeOptions();
     populateSwatchOptions();
@@ -404,6 +407,23 @@ const Cases = (() => {
     renderList();
     document.getElementById('caseFormTitle').textContent = 'Edit Case';
     document.getElementById('btnDeleteCase').classList.remove('hidden');
+    document.getElementById('btnDuplicateCase').classList.remove('hidden');
+  }
+
+  // Same as the Item Types Duplicate button (Andrew 2026-12-10): the form stays filled in with this
+  // case's item type, colour and pack, named "(copy)", and Save makes it a new case.
+  function handleDuplicate() {
+    if (!editingId) return;
+    const original = state.cases.find(c => c.id === editingId);
+    if (!original) return;
+    editingId = null;
+    selectedId = null;
+    renderList();
+    document.getElementById('cName').value = `${original.name} (copy)`;
+    document.getElementById('caseFormTitle').textContent = 'New Case (duplicated)';
+    document.getElementById('btnDuplicateCase').classList.add('hidden');
+    document.getElementById('btnDeleteCase').classList.add('hidden');
+    showForm();
   }
 
   function handleDelete() {

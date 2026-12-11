@@ -65,6 +65,7 @@ const Grid = (() => {
       document.getElementById('projectForm').reset();
       render();
     });
+    document.getElementById('btnDuplicateProject').addEventListener('click', handleDuplicateProject);
     document.getElementById('btnDeleteProject').addEventListener('click', handleDeleteProject);
     document.getElementById('btnExportProject').addEventListener('click', handleExportProject);
     document.getElementById('btnImportProject').addEventListener('change', handleImportProject);
@@ -90,6 +91,7 @@ const Grid = (() => {
     // persist a half-dragged, un-snapped position. Losing window focus is the reliable signal
     // that a drag can't be completed -- revert it cleanly instead.
     window.addEventListener('blur', cancelActiveDrag);
+    window.addEventListener('keydown', handleGridKey);
     window.addEventListener('keydown', (e) => {
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -126,6 +128,7 @@ const Grid = (() => {
 
   function pushUndo(snap) {
     if (!snap) return;
+    nudgeBurst = null; // any other change ends a run of arrow moves (see nudgeSelection)
     undoStack.push(snap);
     if (undoStack.length > UNDO_LIMIT) undoStack.shift();
     redoStack = [];
@@ -153,6 +156,7 @@ const Grid = (() => {
   function undo() {
     if (!project || undoStack.length === 0) return;
     const prev = undoStack.pop();
+    nudgeBurst = null;
     redoStack.push(snapshotProject());
     applyProjectSnapshot(prev);
   }
@@ -160,6 +164,7 @@ const Grid = (() => {
   function redo() {
     if (!project || redoStack.length === 0) return;
     const next = redoStack.pop();
+    nudgeBurst = null;
     undoStack.push(snapshotProject());
     applyProjectSnapshot(next);
   }
@@ -312,6 +317,7 @@ const Grid = (() => {
     });
     switcher.value = project ? project.id : '';
 
+    document.getElementById('btnDuplicateProject').classList.toggle('hidden', !project);
     document.getElementById('btnDeleteProject').classList.toggle('hidden', !project);
     document.getElementById('btnExportProject').classList.toggle('hidden', !project);
     document.getElementById('btnImportProjectLabel').classList.remove('hidden');
@@ -2606,8 +2612,361 @@ const Grid = (() => {
 
   // ---- Selection panel ----
 
+  // ---- Keyboard shortcuts (Andrew 2026-12-10) ----
+  // Grid tab only, never while typing in a box. Delete or Backspace removes the selection with no
+  // confirm (Ctrl+Z brings it back). Ctrl+C copies a stack (with what's on top), a unit on top of a
+  // stack (pasted as its own stack), a group or a pallet. Ctrl+V pastes into the nearest free spot
+  // beside the original, right first, then below, left, above, and again beside the last copy on
+  // the next press, so a row builds itself. Ctrl+D is copy and paste in one. Arrows move the
+  // selected stack, group or pallet 1in, Shift 6in, a held key is one undo step. Esc clears.
+  let clipboard = null;  // deep copies: { kind: 'stack', stack } | { kind: 'group', group, stacks } | { kind: 'pallet', pallet }
+  let lastPaste = null;  // { kind, id } of the newest pasted copy, where the next paste goes beside
+  let nudgeBurst = null; // { key, at } of the last arrow move, so a held key is one undo step
+  const NUDGE_BURST_MS = 1000;
+  const deepCopy = (o) => JSON.parse(JSON.stringify(o));
+
+  function hasSelection() {
+    return !!(selectedStackId || selectedGroupId || selectedTopper || selectedPalletId ||
+      multiSelectIds.size || multiSelectTopperKeys.size);
+  }
+
+  function clearSelection() {
+    selectedStackId = null;
+    selectedGroupId = null;
+    selectedTopper = null;
+    selectedPalletId = null;
+    multiSelectIds.clear(); multiSelectTopperKeys.clear();
+  }
+
+  function gridKeysActive(e) {
+    const tab = document.getElementById('tab-grid');
+    if (!tab || !tab.classList.contains('active') || !project || creatingNew || dragOp) return false;
+    const t = e.target;
+    const tag = ((t && t.tagName) || '').toLowerCase();
+    return !(tag === 'input' || tag === 'textarea' || tag === 'select' || (t && t.isContentEditable));
+  }
+
+  function handleGridKey(e) {
+    if (!gridKeysActive(e)) return;
+    if (e.ctrlKey || e.metaKey) {
+      if (e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'c') { if (copySelection()) e.preventDefault(); }
+      else if (k === 'v') { if (clipboard) { e.preventDefault(); pasteClipboard(); } }
+      else if (k === 'd') { e.preventDefault(); if (copySelection()) pasteClipboard(); }
+      return;
+    }
+    if (e.altKey) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') { if (deleteSelection()) e.preventDefault(); return; }
+    if (e.key === 'Escape') { if (hasSelection()) { e.preventDefault(); clearSelection(); render(); } return; }
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (dir) {
+      const step = e.shiftKey ? 6 : 1;
+      if (nudgeSelection(dir[0] * step, dir[1] * step)) e.preventDefault();
+    }
+  }
+
+  function selectedFloorStack() {
+    return project.stacks.find(s => s.id === selectedStackId && !s.groupId) || null;
+  }
+
+  // Same order renderSelection shows them in: shift-selection, group, pallet, unit on top, stack.
+  function deleteSelection() {
+    if (multiSelectIds.size + multiSelectTopperKeys.size) {
+      pushUndo(snapshotProject());
+      multiSelectTopperKeys.forEach(key => {
+        const [stackId, topperId] = key.split(':');
+        const s = project.stacks.find(x => x.id === stackId);
+        if (s) s.toppers = s.toppers.filter(t => t.id !== topperId);
+      });
+      project.stacks = project.stacks.filter(s => !multiSelectIds.has(s.id));
+    } else if (selectedGroupId && project.groups.some(g => g.id === selectedGroupId)) {
+      pushUndo(snapshotProject());
+      const memberIds = project.groups.find(g => g.id === selectedGroupId).memberIds;
+      project.stacks = project.stacks.filter(s => !memberIds.includes(s.id));
+      project.groups = project.groups.filter(g => g.id !== selectedGroupId);
+    } else if (selectedPalletId && findPallet(selectedPalletId)) {
+      pushUndo(snapshotProject());
+      project.pallets = project.pallets.filter(p => p.id !== selectedPalletId);
+    } else if (selectedTopper) {
+      const s = project.stacks.find(x => x.id === selectedTopper.stackId);
+      if (!s || !s.toppers.some(t => t.id === selectedTopper.topperId)) return false;
+      pushUndo(snapshotProject());
+      s.toppers = s.toppers.filter(t => t.id !== selectedTopper.topperId);
+    } else if (selectedFloorStack()) {
+      pushUndo(snapshotProject());
+      project.stacks = project.stacks.filter(s => s.id !== selectedStackId);
+    } else {
+      return false;
+    }
+    clearSelection();
+    saveState(state);
+    render();
+    return true;
+  }
+
+  function copySelection() {
+    if (multiSelectIds.size + multiSelectTopperKeys.size) return false;
+    if (selectedGroupId) {
+      const g = project.groups.find(x => x.id === selectedGroupId);
+      if (!g) return false;
+      clipboard = { kind: 'group', group: deepCopy(g), stacks: deepCopy(project.stacks.filter(s => g.memberIds.includes(s.id))) };
+    } else if (selectedPalletId) {
+      const p = findPallet(selectedPalletId);
+      if (!p) return false;
+      clipboard = { kind: 'pallet', pallet: deepCopy(p) };
+    } else if (selectedTopper) {
+      // a unit on top of a stack is copied as a stack of its own, where it sits on the floor
+      const s = project.stacks.find(x => x.id === selectedTopper.stackId);
+      const t = s && s.toppers.find(x => x.id === selectedTopper.topperId);
+      if (!t || s.groupId) return false;
+      const w = stackLocalRectToWorld(s, t.dx, t.dy, t.footprintW, t.footprintD);
+      clipboard = { kind: 'stack', stack: {
+        id: null, x: w.x, y: w.y, footprintW: t.footprintW, footprintD: t.footprintD,
+        items: deepCopy(t.items), toppers: [], groupId: null, angle: w.angle || 0
+      } };
+    } else {
+      const s = selectedFloorStack();
+      if (!s) return false;
+      clipboard = { kind: 'stack', stack: deepCopy(s) };
+    }
+    lastPaste = null;
+    return true;
+  }
+
+  function cornersBox(cornerLists) {
+    const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    cornerLists.forEach(list => list.forEach(c => {
+      box.minX = Math.min(box.minX, c.x); box.maxX = Math.max(box.maxX, c.x);
+      box.minY = Math.min(box.minY, c.y); box.maxY = Math.max(box.maxY, c.y);
+    }));
+    return box;
+  }
+
+  function cornersOnFloor(corners) {
+    const e = COLLISION_EPSILON;
+    return corners.every(c => c.x >= -e && c.y >= -e && c.x <= project.footprintWidth + e && c.y <= project.footprintDepth + e);
+  }
+
+  // Where a pasted copy goes: flush against the anchor's right edge first, then below, left and
+  // above (top or left edges lined up), then the nearest free spot anywhere on the floor (1in
+  // steps). bw x bh is the copy's axis-aligned size, fits(cx, cy) tests it centred there.
+  // Returns the centre, or null when the floor is full.
+  function findPasteSpot(anchor, bw, bh, fits) {
+    const right = { x: anchor.maxX + bw / 2, y: anchor.minY + bh / 2 };
+    const tries = [right,
+      { x: anchor.minX + bw / 2, y: anchor.maxY + bh / 2 },
+      { x: anchor.minX - bw / 2, y: anchor.minY + bh / 2 },
+      { x: anchor.minX + bw / 2, y: anchor.minY - bh / 2 }];
+    for (const t of tries) if (fits(t.x, t.y)) return t;
+    const spots = [];
+    for (let x = 0; x + bw <= project.footprintWidth + COLLISION_EPSILON; x += 1) {
+      for (let y = 0; y + bh <= project.footprintDepth + COLLISION_EPSILON; y += 1) {
+        const c = { x: x + bw / 2, y: y + bh / 2 };
+        spots.push({ c, dist: Math.hypot(c.x - right.x, c.y - right.y) });
+      }
+    }
+    spots.sort((a, b) => a.dist - b.dist);
+    for (const s of spots) if (fits(s.c.x, s.c.y)) return s.c;
+    return null;
+  }
+
+  function pasteClipboard() {
+    if (!clipboard || !project) return;
+    if (clipboard.kind === 'pallet') pastePallet(clipboard.pallet);
+    else if (clipboard.kind === 'group') pasteGroup(clipboard);
+    else pasteStack(clipboard.stack);
+  }
+
+  function pasteStack(src) {
+    const w = src.footprintW, d = src.footprintD, angle = src.angle || 0;
+    let anchor = src; // where the original was when copied, or the last copy pasted
+    if (lastPaste && lastPaste.kind === 'stack') {
+      const s = project.stacks.find(x => x.id === lastPaste.id && !x.groupId);
+      if (s) anchor = s;
+    }
+    const aBox = cornersBox([rotatedCorners(anchor.x + anchor.footprintW / 2, anchor.y + anchor.footprintD / 2,
+      anchor.footprintW / 2, anchor.footprintD / 2, anchor.angle || 0)]);
+    const own = cornersBox([rotatedCorners(0, 0, w / 2, d / 2, angle)]);
+    const occupied = allOccupiedCorners({});
+    const fits = (cx, cy) => {
+      const c = rotatedCorners(cx, cy, w / 2, d / 2, angle);
+      return cornersOnFloor(c) && !occupied.some(o => obbOverlap(c, o));
+    };
+    const spot = findPasteSpot(aBox, own.maxX - own.minX, own.maxY - own.minY, fits);
+    if (!spot) { alert('There is no room left on the floor for another copy.'); return; }
+    pushUndo(snapshotProject());
+    const s = deepCopy(src);
+    s.id = uid('stack');
+    s.groupId = null;
+    s.angle = angle;
+    s.x = spot.x - w / 2;
+    s.y = spot.y - d / 2;
+    s.toppers = (s.toppers || []).map(t => ({ ...t, id: uid('topper') }));
+    project.stacks.push(s);
+    lastPaste = { kind: 'stack', id: s.id };
+    clearSelection();
+    selectedStackId = s.id;
+    saveState(state);
+    render();
+  }
+
+  function pasteGroup(clip) {
+    const g0 = clip.group;
+    const byId = new Map(clip.stacks.map(s => [s.id, s]));
+    const ids = g0.memberIds.filter(id => byId.has(id) && g0.members[id]);
+    if (!ids.length) return;
+    const a = (g0.angle * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+    const centreOf = (id, cx, cy) => {
+      const m = g0.members[id];
+      return { x: cx + m.dx * cos - m.dy * sin, y: cy + m.dx * sin + m.dy * cos };
+    };
+    const cornersAt = (cx, cy) => ids.map(id => {
+      const s = byId.get(id), wc = centreOf(id, cx, cy);
+      return rotatedCorners(wc.x, wc.y, s.footprintW / 2, s.footprintD / 2, g0.angle);
+    });
+    let anchorC = { x: g0.centerX, y: g0.centerY };
+    if (lastPaste && lastPaste.kind === 'group') {
+      const g = project.groups.find(x => x.id === lastPaste.id);
+      if (g) anchorC = { x: g.centerX, y: g.centerY };
+    }
+    const aBox = cornersBox(cornersAt(anchorC.x, anchorC.y));
+    const own = cornersBox(cornersAt(0, 0)); // box offset from the group centre
+    const offX = (own.minX + own.maxX) / 2, offY = (own.minY + own.maxY) / 2;
+    const occupied = allOccupiedCorners({});
+    const fits = (bx, by) => cornersAt(bx - offX, by - offY).every(c => cornersOnFloor(c) && !occupied.some(o => obbOverlap(c, o)));
+    const spot = findPasteSpot(aBox, own.maxX - own.minX, own.maxY - own.minY, fits);
+    if (!spot) { alert('There is no room left on the floor for another copy.'); return; }
+    pushUndo(snapshotProject());
+    const cx = spot.x - offX, cy = spot.y - offY;
+    const group = { id: uid('group'), centerX: cx, centerY: cy, angle: g0.angle, memberIds: [], members: {} };
+    ids.forEach(id => {
+      const s = deepCopy(byId.get(id));
+      const wc = centreOf(id, cx, cy);
+      s.id = uid('stack');
+      s.groupId = group.id;
+      s.angle = 0;
+      s.x = wc.x - s.footprintW / 2;
+      s.y = wc.y - s.footprintD / 2;
+      s.toppers = (s.toppers || []).map(t => ({ ...t, id: uid('topper') }));
+      group.memberIds.push(s.id);
+      group.members[s.id] = { ...g0.members[id] };
+      project.stacks.push(s);
+    });
+    project.groups.push(group);
+    lastPaste = { kind: 'group', id: group.id };
+    clearSelection();
+    selectedGroupId = group.id;
+    saveState(state);
+    render();
+  }
+
+  // Pallet markers never collide (a guide, not a product), so a copy goes one pallet over to the
+  // right, or below, while its centre stays on the floor, else 6in down and right as Duplicate does.
+  function pastePallet(src) {
+    let anchor = src;
+    if (lastPaste && lastPaste.kind === 'pallet') anchor = findPallet(lastPaste.id) || src;
+    const onFloor = (x, y) => x >= 0 && y >= 0 && x <= project.footprintWidth && y <= project.footprintDepth;
+    const spot = [[anchor.centerX + PALLET_W, anchor.centerY], [anchor.centerX, anchor.centerY + PALLET_D]]
+      .find(([x, y]) => onFloor(x, y)) || [anchor.centerX + 6, anchor.centerY + 6];
+    pushUndo(snapshotProject());
+    const p = { ...deepCopy(src), id: uid('pallet'), centerX: spot[0], centerY: spot[1] };
+    project.pallets.push(p);
+    lastPaste = { kind: 'pallet', id: p.id };
+    clearSelection();
+    selectedPalletId = p.id;
+    saveState(state);
+    render();
+  }
+
+  // Returns true when something movable is selected (so the arrow key doesn't also scroll the
+  // page), whether or not the move fitted. A move that would hit something or leave the floor
+  // just doesn't happen.
+  function nudgeSelection(dx, dy) {
+    if (multiSelectIds.size + multiSelectTopperKeys.size || selectedTopper) return false;
+    const before = snapshotProject();
+    let key, ok = false;
+    if (selectedGroupId) {
+      const g = project.groups.find(x => x.id === selectedGroupId);
+      if (!g) return false;
+      key = 'group:' + g.id;
+      ok = tryApplyGroupTransform(g, g.centerX + dx, g.centerY + dy, g.angle);
+    } else if (selectedPalletId) {
+      const p = findPallet(selectedPalletId);
+      if (!p) return false;
+      key = 'pallet:' + p.id;
+      p.centerX += dx;
+      p.centerY += dy;
+      ok = true;
+    } else {
+      const s = selectedFloorStack();
+      if (!s) return false;
+      key = 'stack:' + s.id;
+      const c = rotatedCorners(s.x + dx + s.footprintW / 2, s.y + dy + s.footprintD / 2,
+        s.footprintW / 2, s.footprintD / 2, s.angle || 0);
+      if (cornersOnFloor(c) && !collidesWithAnything(c, { excludeStackId: s.id })) {
+        s.x += dx;
+        s.y += dy;
+        ok = true;
+      }
+    }
+    if (ok) {
+      const now = Date.now();
+      const sameBurst = nudgeBurst && nudgeBurst.key === key && now - nudgeBurst.at < NUDGE_BURST_MS;
+      if (!sameBurst) pushUndo(before);
+      nudgeBurst = { key, at: now };
+      saveState(state);
+      render();
+    }
+    return true;
+  }
+
+  function handleDuplicateProject() {
+    if (!project) return;
+    const name = prompt('Name for the copy', `${project.name} copy`);
+    if (name === null) return;
+    const copy = deepCopy(project);
+    copy.id = uid('project');
+    copy.name = name.trim() || `${project.name} copy`;
+    const idx = state.projects.findIndex(p => p.id === project.id);
+    state.projects.splice(idx + 1, 0, copy);
+    state.activeProjectId = copy.id;
+    loadActiveProject();
+    creatingNew = false;
+    clearSelection();
+    clearHistory();
+    lastPaste = null;
+    zoomLevel = 1;
+    saveState(state);
+    render();
+  }
+
+  // Typing in the panel (the Angle box) re-renders it on every change, and arrow keys in a number
+  // box change it at once, which used to drop the cursor back to the page. With Delete and
+  // Backspace now removing the selection (handleGridKey), the next key could delete the stack, so
+  // the cursor goes back into the same box when the panel is redrawn for the same selection.
+  let renderedSelectionKey = null;
+  function selectionKey() {
+    return [selectedStackId, selectedGroupId, selectedPalletId,
+      selectedTopper && selectedTopper.stackId + ':' + selectedTopper.topperId,
+      [...multiSelectIds].join(','), [...multiSelectTopperKeys].join(',')].join('|');
+  }
+
   function renderSelection() {
     const panel = document.getElementById('gridSelectionPanel');
+    const key = selectionKey();
+    const focused = document.activeElement;
+    const inputs = () => Array.from(panel.querySelectorAll('input, select, textarea'));
+    const refocus = key === renderedSelectionKey && focused && panel.contains(focused) ? inputs().indexOf(focused) : -1;
+    renderSelectionPanel(panel);
+    renderedSelectionKey = selectionKey();
+    if (refocus >= 0) {
+      const again = inputs()[refocus];
+      if (again) again.focus();
+    }
+  }
+
+  function renderSelectionPanel(panel) {
     panel.innerHTML = '';
 
     if (multiSelectIds.size + multiSelectTopperKeys.size >= 1) {
@@ -2638,7 +2997,8 @@ const Grid = (() => {
 
     const stack = project.stacks.find(s => s.id === selectedStackId && !s.groupId);
     if (!stack) {
-      panel.innerHTML = '<p class="empty-state">Click a stack or placed unit on the floor to manage it. Shift+click several (stacks or units) to group them.</p>';
+      panel.innerHTML = '<p class="empty-state">Click a stack or placed unit on the floor to manage it. Shift+click several (stacks or units) to group them.</p>' +
+        '<p class="empty-state">Keys: Delete removes the selection, Ctrl+C and Ctrl+V copy and paste it beside the original, Ctrl+D does both, arrows move it 1" (Shift 6"), Esc clears. Ctrl+Z undoes any of them.</p>';
       return;
     }
 
